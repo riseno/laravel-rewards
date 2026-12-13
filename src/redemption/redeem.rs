@@ -2,6 +2,7 @@ use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
 use laravel::db::{col, values};
+use laravel::model::{Model, ModelNotFound};
 use serde_json::{Value, json};
 
 use super::Fulfilments;
@@ -17,7 +18,7 @@ impl Rewards {
     /// with its fulfilment, then dispatch [`RewardRedeemed`]. It fails with
     /// [`Error::RewardInactive`], [`Error::OutOfStock`] or [`Error::NotEnoughPoints`], and
     /// changes nothing, when it can't be had; however many servers redeem the last one at once,
-    /// one gets it.
+    /// one gets it. Another organization's reward isn't found, as a deleted one isn't.
     ///
     /// ```no_run
     /// use laravel_rewards::prelude::*;
@@ -183,18 +184,16 @@ impl PendingRedemption {
                 };
                 return Ok((Redemption::query().find_or_fail(id).await?, None));
             }
-            let inactive = || Error::RewardInactive {
-                reward: self.reward.name.clone(),
-            };
             let reward = Reward::query()
-                .filter(
-                    Reward::id.eq(self.reward.id)
-                        & Reward::organization_id.eq(self.owner.organization),
-                )
-                .first()
-                .await?
-                .filter(|reward| reward.active)
-                .ok_or_else(inactive)?;
+                .filter(Reward::organization_id.eq(self.owner.organization))
+                .find_or_fail(self.reward.id)
+                .await?;
+            if !reward.active {
+                return Err(Error::RewardInactive {
+                    reward: reward.name,
+                }
+                .into());
+            }
             // A cost changed on the model, past `save`'s check, would give points...
             if reward.cost < 0 {
                 return Err(Error::invalid(format!(
@@ -278,8 +277,15 @@ async fn account_of(redemption: &Redemption) -> laravel::Result<PointsAccount> {
             PointsAccount::id.is_in(spent)
                 & PointsAccount::organization_id.eq(current_organization()),
         )
-        .first_or_fail()
-        .await
+        .first()
+        .await?
+        .ok_or_else(|| {
+            ModelNotFound {
+                model: Redemption::META.name,
+                key: Some(redemption.id.to_string()),
+            }
+            .into()
+        })
 }
 
 /// Mark `redemption` fulfilled, with `code`, if it's still held.

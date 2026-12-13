@@ -68,17 +68,28 @@ async fn an_organization_cant_redeem_use_fulfil_or_release_anothers() {
             globex.make_current();
             assert_eq!(taylor.points().await.unwrap(), 0);
             Rewards::award(&taylor, 1_000).await.unwrap();
-            let inactive = Rewards::redeem(&taylor, &coffee).await.unwrap_err();
-            assert!(inactive.is_reward_inactive(), "{inactive}");
+            // Another organization's reward and redemptions aren't found, as deleted ones aren't...
+            let missing = |error: &laravel::Error| error.downcast_ref::<ModelNotFound>().cloned();
+            let reward = Rewards::redeem(&taylor, &coffee).await.unwrap_err();
+            assert_eq!(
+                missing(&reward),
+                Some(ModelNotFound {
+                    model: "Reward",
+                    key: Some(coffee.id.to_string())
+                })
+            );
             let unknown = Rewards::use_coupon(&code).await.unwrap_err();
             assert!(unknown.is_unknown_coupon(), "{unknown}");
             for refused in [
                 Rewards::release(&parcel).await.unwrap_err(),
                 Rewards::fulfil(&parcel).await.unwrap_err(),
             ] {
-                assert!(
-                    refused.downcast_ref::<ModelNotFound>().is_some(),
-                    "{refused}"
+                assert_eq!(
+                    missing(&refused),
+                    Some(ModelNotFound {
+                        model: "Redemption",
+                        key: Some(parcel.id.to_string())
+                    })
                 );
             }
             assert_eq!(taylor.points().await.unwrap(), 1_000);
@@ -94,6 +105,37 @@ async fn an_organization_cant_redeem_use_fulfil_or_release_anothers() {
             Rewards::use_coupon(&code).await.unwrap();
             let sent = Rewards::fulfil(&parcel).await.unwrap();
             assert_eq!(sent.status, RedemptionStatus::Fulfilled);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_catalog_is_the_current_organizations_active_rewards() {
+    let cluster = two().await;
+    let (acme, globex) = (organization(1, "Acme"), organization(2, "Globex"));
+    let names = async || {
+        let catalog = Reward::catalog().oldest(Reward::id).get().await.unwrap();
+        catalog
+            .into_iter()
+            .map(|reward| reward.name)
+            .collect::<Vec<_>>()
+    };
+    cluster
+        .on(0, async || {
+            acme.make_current();
+            Reward::make("Free coffee", 300).await.unwrap();
+            Reward::make("Old mug", 400).inactive().await.unwrap();
+            globex.make_current();
+            Reward::make("Free bagel", 200).await.unwrap();
+        })
+        .await;
+
+    cluster
+        .on(1, async || {
+            acme.make_current();
+            assert_eq!(names().await, ["Free coffee"]);
+            globex.make_current();
+            assert_eq!(names().await, ["Free bagel"]);
         })
         .await;
 }

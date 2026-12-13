@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel_rewards::Reward;
 ///
-/// let catalog = Reward::query().filter(Reward::active.eq(true)).get().await?;
+/// let catalog = Reward::catalog().get().await?;
 /// # Ok(()) }
 /// ```
 #[model(table = "rewards_rewards")]

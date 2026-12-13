@@ -1,12 +1,28 @@
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
+use laravel::db::Builder;
 use laravel_currency::Money;
 
 use crate::models::owner::current_organization;
 use crate::{Error, Reward};
 
 impl Reward {
+    /// The current organization's catalog: its active rewards, to `.get()` or filter further.
+    ///
+    /// ```no_run
+    /// use laravel_rewards::prelude::*;
+    ///
+    /// # async fn example() -> laravel::Result<()> {
+    /// let catalog = Reward::catalog().get().await?;
+    /// let affordable = Reward::catalog().filter(Reward::cost.le(500)).get().await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn catalog() -> Builder<Reward> {
+        Reward::query()
+            .filter(Reward::organization_id.eq(current_organization()) & Reward::active.eq(true))
+    }
+
     /// Add `name` to the current organization's catalog, at `cost` points: a coupon, in
     /// unlimited stock, unless the reward says otherwise.
     ///
