@@ -1,0 +1,24 @@
+# Changelog
+
+## Unreleased
+
+The first version: loyalty points for Laravel Rust 0.3, on SQLite, PostgreSQL and MySQL. The
+[README](README.md) shows each part and [docs/api.md](docs/api.md) lists every item.
+
+- An append-only ledger per owner (`HasPoints`): `Rewards::award` and `deduct`, idempotency keys,
+  and a cached balance that each change moves under the account's lock.
+- Earning rules with `.points(n)`, `.per(amount, n)` and caps per `Period`, rounded by
+  `REWARDS_ROUNDING`.
+- Points that expire oldest first after `REWARDS_EXPIRE_AFTER_DAYS`, with the hourly
+  `rewards:expire` writing them off and warning `REWARDS_EXPIRY_WARNING_DAYS` before.
+- `Rewards::reverse` with `.refund(amount)` shares, below zero or `up_to_balance` as
+  `REWARDS_REVERSAL` says.
+- Tiers with multipliers and perks over a tier period, a grace of `REWARDS_TIER_GRACE_DAYS`, and the
+  daily `rewards:tiers`.
+- A rewards catalog with stock that never oversells, coupons, credit and fulfilments of the
+  application's own, held, fulfilled or released.
+- Seven events dispatched on commit, and `.notify::<M>()` mail for expiring points and tier changes.
+- Features `organization` (a program per laravel-organization organization), `ticketing` and
+  `invoices` (paid orders and invoices earn, refunds and credit notes take back).
+- `laravel_rewards::testing` assertions, and errors with a status, a customer message and a JSON
+  body.

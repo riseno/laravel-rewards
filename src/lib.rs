@@ -21,7 +21,6 @@ pub use models::{
     EntryKind, HasPoints, LedgerEntry, OwnerKey, PendingPoints, PointsAccount, Redemption,
     RedemptionStatus, Reward, Rewards,
 };
-// Each later step's `pub` items reach the crate root through these, so none edits this file.
 pub use notifications::*;
 pub use redemption::*;
 pub use rules::earn::*;

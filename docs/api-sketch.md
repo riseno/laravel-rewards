@@ -2,7 +2,7 @@
 
 Written before the code, as the owner's rule 1 asks. It shows the public API on one screen, the
 concepts it has and the ones it leaves out, and why. The README and `docs/api.md` describe what
-shipped. This sketch stays as the design, and every part of pass 1 builds against it.
+shipped. Pass 1 built all of it; "shipped:" marks where the code came out different.
 
 ## The whole package in one screen
 
@@ -89,7 +89,7 @@ laravel_rewards::testing::assert_balance(&user, 1_240).await;
 
 ## Every public item
 
-`✓` is in the foundation already; the rest is each later step's to build, with this signature.
+`✓` marked what the foundation step built; pass 1 built the rest with these signatures.
 
 ### Setup
 
@@ -232,7 +232,7 @@ its own at `resources/views/vendor/rewards/mail/points-expiring.html` and `tier-
 | Feature | Earns on | Key | Takes back on | Key |
 | --- | --- | --- | --- | --- |
 | `ticketing` | `OrderPaid`: the rule on the order's total, for `user_id` | `ticketing_order:{order_id}` | `RefundIssued`: `.refund(amount)` | `ticketing_refund:{refund_id}` |
-| `invoices` | `InvoicePaid`: the rule on the invoice's total, for the buyer when it's an `M` | `invoice:{id}` | `InvoiceCredited`: `.refund(credit_note total)` | `credit_note:{id}` |
+| `invoices` | `InvoicePaid`: the rule on the invoice's total less its credit notes, for a buyer whose `buyer_type` is `M`'s table (shipped: the sketch had the whole total) | `invoice:{id}`; from a ticketing order, `ticketing_order:{source_id}` (shipped: added) | `InvoiceCredited`: `.refund(credit_note total)` | `credit_note:{id}`; from a ticketing refund, `ticketing_refund:{source_id}` (shipped: added) |
 
 An event whose owner isn't an `M`, or no longer exists, earns nothing.
 
