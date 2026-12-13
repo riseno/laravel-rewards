@@ -55,7 +55,8 @@ pub enum Fulfilment {
     /// Handed over as a code to use, such as a gift card's: the redemption is fulfilled with it.
     Code(String),
     /// To be handed over later, such as a parcel: the redemption stays held until
-    /// `Rewards::fulfil(&redemption)`.
+    /// `Rewards::fulfil(&redemption)`. `Rewards::redeem` returns it as it was before the
+    /// fulfilment ran, held, even if a job on the sync queue fulfilled it since.
     Later,
 }
 

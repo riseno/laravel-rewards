@@ -223,9 +223,11 @@ let shipping = if user.has_perk("free_shipping").await? { 0 } else { 499 };
 - A tier is reached by the points **earned** over the tier period (365 days unless set):
   spending doesn't lower it, and refunds do.
 - It goes up as soon as the points are earned. As points age out of the period, it goes down
-  only once `REWARDS_TIER_GRACE_DAYS` have passed without qualifying (30): `tier()`, perks and the
-  multiplier read it as down from then, and a refund or `rewards:tiers` records it. A refund that
-  takes it below its tier takes it down at once, as does taking the tier out of the program.
+  `REWARDS_TIER_GRACE_DAYS` (30) after they left it short, however late `rewards:tiers` runs:
+  `tier()`, perks and the multiplier read it as down from then, and a refund or `rewards:tiers`
+  records it. A refund that takes it below its tier takes it down at once, as does taking the tier
+  out of the program.
+- Perks are the tier's own, not inherited: give gold silver's perks too.
 - The multiplier applies to rules, to a thousandth: gold's 1.5 makes a 42-point purchase 63.
 - Each move dispatches `TierChanged`. Boot refuses a program that names a tier twice, gives two
   tiers the same points, or multiplies by 0, with a message naming the `Tier::new(..)` to fix.
@@ -272,14 +274,43 @@ Rewards::release(&parcel).await?;                          // or not: the points
   points and the stock back.
 - **Held** redemptions wait for `Rewards::fulfil` (fulfilled, then `RewardRedeemed`) or
   `Rewards::release` (the points come back, expiring afresh, and the stock with them). Doing
-  either twice is `AlreadyFulfilled` or `AlreadyReleased`, so a job run twice can tell.
-- **The catalog** is the `Reward` model: `Reward::query().filter(Reward::active.eq(true))`, and
-  `.inactive()` or `active = false` takes one off sale.
+  either twice is `AlreadyFulfilled` or `AlreadyReleased`, so a job run twice can tell. After
+  `Later`, `redeem` returns the redemption as it was before the fulfilment ran, held, even if a
+  job on the sync queue fulfilled it since: read it again for its status now.
+- **The catalog** is `Reward::catalog()`: the current organization's active rewards, a query to
+  `.get()`, `.paginate(..)` or filter. `.inactive()` or `active = false` takes one off sale.
 
 ## Organizations
 
 With the `organization` feature, each laravel-organization organization runs a program of its own:
 its own accounts, balances and catalog, from the current organization.
+
+```toml
+[dependencies]
+laravel-rewards = { version = "0.1", features = ["organization"] }
+laravel-organization = "0.2"
+```
+
+```rust,no_run
+# #[cfg(feature = "organization")]
+# mod example {
+# #[laravel::model::model] #[derive(laravel::auth::Authenticatable)] pub struct User { pub id: u64, pub email: String, #[serde(skip)] pub password: laravel::hash::PasswordHash, #[serde(skip)] pub remember_token: Option<laravel::auth::RememberToken> }
+# impl laravel_rewards::HasPoints for User {}
+use laravel_organization::{HasOrganizations, OrganizationServiceProvider};
+
+impl HasOrganizations for User {}
+
+# fn example(providers: &mut laravel::foundation::Providers) {
+// src/app.rs, beside the rewards' provider
+providers.add(OrganizationServiceProvider::<User>::new());
+// src/routes.rs: route.middleware((Authenticate, IdentifyOrganization)).group(..)
+# }
+# }
+```
+
+Then `ORGANIZATION_PROJECTS=false` if the app has no projects, and `ORGANIZATION_RESOLVERS` for
+how a request names its organization: [laravel-organization's
+README](https://github.com/riseno/laravel-organization#the-current-organization) has the rest.
 
 ```rust,no_run
 # #[cfg(feature = "organization")]
@@ -301,11 +332,16 @@ let points = acme.execute(|| user.points()).await?;
 ```
 
 - Outside any organization, points go to organization 0, as without the feature.
-- `Rewards::fulfil`, `release` and `use_coupon` find only the current organization's redemptions
-  and coupons: another organization's is `ModelNotFound` or `UnknownCoupon`.
+- `Rewards::redeem`, `fulfil`, `release` and `use_coupon` find only the current organization's
+  rewards, redemptions and coupons: another organization's is a 404, `ModelNotFound` naming the
+  `Reward` or `Redemption` as for a deleted one, or `UnknownCoupon`.
+- A `Redemption` has no `organization_id`: find a customer's through their account,
+  `Redemption::account_id.eq(account.id)` with `user.points_account()`, so a route never shows
+  another organization's.
 - A queued job runs in no organization unless its `middleware()` is laravel-organization's
   `InOrganization`, which runs it in the organization that dispatched it: a job that fulfils a
-  held redemption needs it.
+  held redemption needs it. To test one, dispatch it on the sync queue inside
+  `acme.execute(|| ShipMerch { .. }.dispatch())`; `app.job(..)` runs it in no organization.
 - Rules and tiers are the same for every organization: the provider's.
 
 ## Orders and invoices
@@ -392,7 +428,9 @@ events.assert_dispatched::<PointsEarned>();
 `assert_awarded(&user, 50)`, `assert_awarded_for`, `assert_not_awarded`, `assert_balance` and
 `assert_redeemed` read the test's database, so they hold under `laravel::event::fake()` too, and
 fail with what there was. `mail::fake()` sees the mails `.notify()` queues. The package reads
-`laravel::now()`, so `app.travel_to(..)` and `app.travel(..)` move caps, expiry and tiers.
+`laravel::now()`, so `app.travel_to(..)` and `app.travel(..)` move caps, expiry and tiers. With
+`organization` they read the current organization's: `acme.execute(|| async {
+assert_balance(&user, 400).await; Ok(()) })` checks Acme's.
 
 ## Many servers at once
 
@@ -416,6 +454,9 @@ let (first, second) = tokio::join!(Rewards::deduct(&user, 80), Rewards::deduct(&
 - `tests/distributed.rs` runs ten servers on one account and one reward at once, on SQLite,
   PostgreSQL and MySQL: the balance never goes below zero, the stock never oversells, and the
   ledger adds up to the balance.
+- The snippet is what two servers do. Your app's `cargo test` runs each test in one transaction
+  that's never committed, so requests at once take turns there: race servers on a real database
+  to see it, as `tests/distributed.rs` does with a committed database of its own.
 
 ## Not supported yet
 

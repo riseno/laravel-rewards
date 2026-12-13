@@ -39,7 +39,7 @@ provider, with laravel-currency's `Money`, `Currency` and `Rounding`.
 | `Period` | `Day`, `Week` (from Monday), `Month`, `Year`: calendar periods in UTC; `Days(n)`: the last `n` days; `Lifetime` |
 | `Tier::new(name, points)` | Reached by earning `points` over the tier period; `name`, `points`, `perks` are public |
 | `.multiplier(f64)` | Multiplies what rules give, to a thousandth |
-| `.perk(name)` | A perk, which `has_perk(name)` checks |
+| `.perk(name)` | A perk, which `has_perk(name)` checks; a tier has only its own, not those below it |
 | `trait HasPoints: Model` | `impl HasPoints for User {}` on a model whose key is a `u64` or `i64` (`OwnerKey`, sealed) |
 
 Boot fails with an `Error::Config` naming the `Rule::new(..)` or `Tier::new(..)` to fix: a rule
@@ -61,7 +61,7 @@ setting out of range fails it the same way.
 | `owner.points()` | `i64`: the balance less what has expired, `0` before any |
 | `owner.points_history()` | `db::Builder<LedgerEntry>`, newest first |
 | `owner.points_account()` | `Option<PointsAccount>`, `None` before it earns |
-| `owner.tier()` | `Option<Tier>`, kept through the grace of points ageing out, not until `rewards:tiers` drops it; a reversal that takes it away drops it at once |
+| `owner.tier()` | `Option<Tier>`, kept for `REWARDS_TIER_GRACE_DAYS` after points ageing out left it short, however late `rewards:tiers` runs; a reversal that takes it away drops it at once |
 | `owner.has_perk(perk)` | `bool` |
 | `account.owner::<M>()` | `Option<M>`: `None` for another model's account, or a deleted owner |
 
@@ -79,7 +79,8 @@ taken back. A refund of a `.points(n)` rule's entry, which had no spend, is `Err
 | `Reward::make(name, cost)` | A `PendingReward` in the current organization's catalog: a coupon, in unlimited stock |
 | `.stock(n)`, `.coupon(Money)`, `.credit(Money)`, `.fulfilled_by(name)`, `.inactive()` | Then `.save()` or `.await` for the `Reward` |
 | `reward.value()` | `Option<Money>`, for a coupon or credit given one |
-| `Rewards::redeem(&owner, &reward)` | Holds the cost, takes one from stock and runs the fulfilment: `Redemption`. `RewardInactive`, `OutOfStock`, `NotEnoughPoints` |
+| `Reward::catalog()` | `db::Builder<Reward>`: the current organization's active rewards |
+| `Rewards::redeem(&owner, &reward)` | Holds the cost, takes one from stock and runs the fulfilment: `Redemption`. `RewardInactive`, `OutOfStock`, `NotEnoughPoints`; `ModelNotFound` for a deleted reward or another organization's |
 | `PendingRedemption`: `.key(key)` | Then `.await` |
 | `Rewards::fulfil(&redemption)` | Marks a held one fulfilled; `RewardRedeemed`. `AlreadyFulfilled`, `AlreadyReleased` |
 | `Rewards::release(&redemption)` | A held one's points back, as a `Released` entry that expires afresh, and its stock. `AlreadyFulfilled`, `AlreadyReleased` |
@@ -93,8 +94,9 @@ taken back. A refund of a `.points(n)` rule's entry, which had no spend, is `Err
 organization (`Invalid` for a cost below 0, set on the model), the fulfilment's name (`Config`
 for one the provider doesn't have), the stock (`stock > 0` in the update itself, so the last one
 goes once), a held `Redemption`, and a `Redeemed` entry. The fulfilment runs after it commits;
-`Done` and `Code` fulfil it and dispatch `RewardRedeemed`, `Later` returns it held, and an error
-releases it and returns the error.
+`Done` and `Code` fulfil it and dispatch `RewardRedeemed`, `Later` returns it as it was before
+the fulfilment ran (held, even if a sync-queue job fulfilled it since), and an error releases it
+and returns the error.
 
 ## Models
 
@@ -171,11 +173,14 @@ delivers the event again.
 ## Organizations
 
 With the `organization` feature, every call reads `laravel_organization::Organization::current()`:
-accounts and the catalog are per organization (`organization_id`), and `use_coupon`, `fulfil` and
-`release` find only the current organization's coupons and redemptions (`ModelNotFound` for
-another's). Outside one it's `0`, as without the feature. `organization.execute(|| ..)` runs a
-call in another. A queued job runs in one only with laravel-organization's `InOrganization`
-middleware.
+accounts and the catalog are per organization (`organization_id`), and `redeem`, `use_coupon`,
+`fulfil` and `release` find only the current organization's rewards, coupons and redemptions
+(`ModelNotFound` naming the `Reward` or `Redemption`, or `UnknownCoupon`, for another's). A
+`Redemption` has no `organization_id`: filter by `Redemption::account_id` with the owner's
+account. Outside one it's `0`, as without the feature. `organization.execute(|| ..)` runs a call
+in another. A queued job runs in one only with laravel-organization's `InOrganization`
+middleware; `app.job(..)` runs it in none, and on the sync queue
+`organization.execute(|| job.dispatch())` runs it in that one.
 
 ## Testing your app
 
@@ -190,8 +195,9 @@ middleware.
 | `assert_redeemed(&owner, &reward)` | A redemption of `reward` that wasn't released |
 
 They read the database, so they hold under `laravel::event::fake()`, which stops the listeners
-but not the ledger. The package reads `laravel::now()`, so `app.travel_to(..)` and
-`app.travel(..)` move caps, expiry and tiers.
+but not the ledger. They return `()`, and read the current organization's points: in another,
+`acme.execute(|| async { assert_balance(&user, 400).await; Ok(()) })`. The package reads
+`laravel::now()`, so `app.travel_to(..)` and `app.travel(..)` move caps, expiry and tiers.
 
 ## Errors
 
@@ -240,7 +246,7 @@ the plain message, the code, and the variant's fields. The developer's message i
 | `REWARDS_EXPIRY_WARNING_DAYS` | `14` | How long before they expire `PointsExpiringSoon` warns; `0` for never, at most 3,650 |
 | `REWARDS_ROUNDING` | `down` | How a rule's points round: laravel-currency's modes, such as `half_up` or `half_even`; `unnecessary` is a `Config` error |
 | `REWARDS_REVERSAL` | `allow_negative` | Or `up_to_balance`: what a reversal of spent points does |
-| `REWARDS_TIER_GRACE_DAYS` | `30` | How long a tier lasts once points ageing out leave it short; at most 3,650. None for a reversal |
+| `REWARDS_TIER_GRACE_DAYS` | `30` | How long a tier lasts once points ageing out leave it short, counted from then; at most 3,650. None for a reversal |
 
 In code, `config.section_mut::<RewardsConfig>()` has `expire_after_days`, `expiry_warning_days`,
 `rounding` (`Rounding`), `reversal` (`Reversal::AllowNegative` or `UpToBalance`) and

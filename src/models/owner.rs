@@ -152,7 +152,8 @@ pub trait HasPoints: Model<Key: OwnerKey> {
     }
 
     /// Its tier, or `None` below the lowest. A tier it no longer qualifies for stays until its
-    /// grace ends.
+    /// grace ends, `REWARDS_TIER_GRACE_DAYS` after its points fell short, however late
+    /// `rewards:tiers` runs.
     ///
     /// ```no_run
     /// # async fn example(user: impl laravel_rewards::HasPoints) -> laravel::Result<()> {
@@ -170,7 +171,8 @@ pub trait HasPoints: Model<Key: OwnerKey> {
         }
     }
 
-    /// Whether its tier has the perk `perk`, such as `free_shipping`.
+    /// Whether its tier has the perk `perk`, such as `free_shipping`. A tier has only its own
+    /// perks, not those of the tiers below it.
     ///
     /// ```no_run
     /// # async fn example(user: impl laravel_rewards::HasPoints) -> laravel::Result<()> {

@@ -51,7 +51,8 @@ impl Tier {
         self
     }
 
-    /// Give the perk `perk`, which `user.has_perk(perk)` checks.
+    /// Give the perk `perk`, which `user.has_perk(perk)` checks. Perks aren't inherited: give
+    /// each tier all of its own.
     ///
     /// ```
     /// let gold = laravel_rewards::Tier::new("gold", 5_000).perk("free_shipping").perk("lounge");
