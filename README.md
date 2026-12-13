@@ -217,10 +217,10 @@ let shipping = if user.has_perk("free_shipping").await? { 0 } else { 499 };
 
 - A tier is reached by the points **earned** over the tier period (365 days unless set):
   spending doesn't lower it, and refunds do.
-- It goes up as soon as the points are earned. It goes down only once
-  `REWARDS_TIER_GRACE_DAYS` have passed without qualifying (30): `tier()`, perks and the
-  multiplier read it as down from then, and a refund or `rewards:tiers` records it; a tier taken
-  out of the program is left at once.
+- It goes up as soon as the points are earned. As points age out of the period, it goes down
+  only once `REWARDS_TIER_GRACE_DAYS` have passed without qualifying (30): `tier()`, perks and the
+  multiplier read it as down from then, and a refund or `rewards:tiers` records it. A refund that
+  takes it below its tier takes it down at once, as does taking the tier out of the program.
 - The multiplier applies to rules, to a thousandth: gold's 1.5 makes a 42-point purchase 63.
 - Each move dispatches `TierChanged`. Boot refuses a program that names a tier twice, gives two
   tiers the same points, or multiplies by 0, with a message naming the `Tier::new(..)` to fix.

@@ -28,7 +28,7 @@ impl TiersCommand {
                 organization: account.organization_id,
             };
             locked(&owner, async |account| {
-                crate::tiers::evaluate(account).await
+                crate::tiers::evaluate(account, 0).await
             })
             .await?;
             checked += 1;

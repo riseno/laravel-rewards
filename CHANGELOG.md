@@ -14,8 +14,8 @@ The first version: loyalty points for Laravel Rust 0.3, on SQLite, PostgreSQL an
   `rewards:expire` writing them off and warning `REWARDS_EXPIRY_WARNING_DAYS` before.
 - `Rewards::reverse` with `.refund(amount)` shares that add up to every point however small each
   refund is, below zero or `up_to_balance` as `REWARDS_REVERSAL` says.
-- Tiers with multipliers and perks over a tier period, a grace of `REWARDS_TIER_GRACE_DAYS`, and the
-  daily `rewards:tiers`.
+- Tiers with multipliers and perks over a tier period, a grace of `REWARDS_TIER_GRACE_DAYS` for
+  points ageing out of it but none for a reversal, and the daily `rewards:tiers`.
 - A rewards catalog with stock that never oversells, coupons, credit and fulfilments of the
   application's own, held, fulfilled or released.
 - Seven events dispatched on commit, and `.notify::<M>()` mail for expiring points and tier changes.

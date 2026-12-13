@@ -185,7 +185,7 @@ impl PendingReversal {
                 posting.metadata = json!({ "forgiven": take - points });
             }
             let entry = post(account, posting).await?;
-            crate::tiers::evaluate(account).await?;
+            crate::tiers::evaluate(account, take).await?;
             PointsReversed {
                 account: account.clone(),
                 entry: entry.clone(),

@@ -290,7 +290,7 @@ pub(crate) async fn earned(
 ) -> laravel::Result<LedgerEntry> {
     posting.expires_at = RewardsConfig::current().expires_at(laravel::now().timestamp());
     let entry = post(account, posting).await?;
-    crate::tiers::evaluate(account).await?;
+    crate::tiers::evaluate(account, 0).await?;
     PointsEarned {
         account: account.clone(),
         entry: entry.clone(),

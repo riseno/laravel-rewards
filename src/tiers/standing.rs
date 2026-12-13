@@ -1,4 +1,4 @@
-//! Which tier an account stands in: up at once, down after the grace.
+//! Which tier an account stands in: up at once, down after the grace, or at once for a reversal.
 
 use laravel::time::{Dates, Timestamp, ToSpan};
 
@@ -7,13 +7,14 @@ use crate::service_provider::Program;
 use crate::{EntryKind, LedgerEntry, PointsAccount, RewardsConfig, Tier, TierChanged};
 
 /// Move the locked `account` to the tier its points earn, keeping a higher one through its
-/// grace, and dispatch `TierChanged` when it moves. The ledger runs it after every award.
-pub(crate) async fn evaluate(account: &mut PointsAccount) -> laravel::Result<()> {
+/// grace, and dispatch `TierChanged` when it moves. The ledger runs it after every award, and a
+/// reversal with the points it just `taken` back.
+pub(crate) async fn evaluate(account: &mut PointsAccount, taken: i64) -> laravel::Result<()> {
     let program = laravel::resolve::<Program>().await?;
     if program.tiers.is_empty() && account.tier.is_none() {
         return Ok(());
     }
-    let (to, since, grace) = standing(account, &program).await?;
+    let (to, since, grace) = standing(account, &program, taken).await?;
     if (&to, since, grace) == (&account.tier, account.tier_since, account.tier_grace_until) {
         return Ok(());
     }
@@ -49,15 +50,16 @@ pub(crate) async fn tier<'a>(
     if account.tier.is_none() {
         return Ok(None);
     }
-    let (to, ..) = standing(account, program).await?;
+    let (to, ..) = standing(account, program, 0).await?;
     Ok(to.and_then(|name| program.tier(&name)))
 }
 
-/// Where `account`'s points put it now: its tier's name, since when, and until when a grace
-/// keeps it.
+/// Where `account`'s points put it now, `taken` of them just taken back: its tier's name, since
+/// when, and until when a grace keeps it.
 async fn standing(
     account: &PointsAccount,
     program: &Program,
+    taken: i64,
 ) -> laravel::Result<(Option<String>, Option<Timestamp>, Option<Timestamp>)> {
     let now = laravel::now().timestamp();
     let mut entries = LedgerEntry::query().filter(
@@ -78,17 +80,21 @@ async fn standing(
         .sum();
     let earned = entries.sum::<i64>("points").await?.unwrap_or(0) - forgave;
 
-    let target = program
-        .tiers
-        .iter()
-        .rev()
-        .find(|tier| tier.points <= earned);
+    let target = |earned: i64| {
+        program
+            .tiers
+            .iter()
+            .rev()
+            .find(|tier| tier.points <= earned)
+    };
     let current = account.tier.as_deref().and_then(|name| program.tier(name));
-    let mut to = target.map(|tier| tier.name.clone());
-    // Down from a tier the program still has: kept until the grace ends. A tier it no longer
-    // has is left at once...
-    let down =
-        current.is_some_and(|current| target.is_none_or(|target| target.points < current.points));
+    let mut to = target(earned).map(|tier| tier.name.clone());
+    // Down from a tier the program still has, even with the points just taken back: kept until
+    // the grace ends, as points ageing out of the period are. One the reversal took away, or one
+    // the program no longer has, is left at once...
+    let down = current.is_some_and(|current| {
+        target(earned + taken).is_none_or(|target| target.points < current.points)
+    });
     let grace = match account.tier_grace_until {
         _ if !down => None,
         None => {

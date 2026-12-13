@@ -207,7 +207,7 @@ pub struct Credit;   // fulfilment "credit": Done; the app's RewardRedeemed list
 | `PointsExpired` | `account`, `entry` | expiry writes off points |
 | `PointsReversed` | `account`, `entry` | a refund takes points back |
 | `PointsExpiringSoon` | `account`, `points: i64`, `expires_at: Timestamp` | `rewards:expire`, once per lot |
-| `TierChanged` | `account`, `from: Option<String>`, `to: Option<String>` | up at once, down after the grace |
+| `TierChanged` | `account`, `from: Option<String>`, `to: Option<String>` | up at once, down after the grace (shipped: at once for a reversal) |
 | `RewardRedeemed` | `account`, `redemption`, `reward` | a redemption is fulfilled |
 
 Each is dispatched inside the transaction that wrote it, so it's heard once it commits.

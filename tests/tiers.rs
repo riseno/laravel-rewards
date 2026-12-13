@@ -310,3 +310,47 @@ async fn a_refund_of_spent_points_takes_back_the_tier_they_earned() {
         })
         .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reversal_that_takes_a_tier_away_drops_it_at_once() {
+    let cluster = servers(1, "30").await;
+    let events = fakes(&cluster).await;
+    let abigail = cluster
+        .on(0, async || {
+            // Points earned and taken back have no grace...
+            let taylor = user("Taylor").await;
+            Rewards::award(&taylor, 1_200).key("order:1").await.unwrap();
+            Rewards::reverse(&taylor, "order:1").await.unwrap();
+            let dropped = taylor.points_account().await.unwrap().unwrap();
+            assert_eq!((dropped.tier, dropped.tier_grace_until), (None, None));
+            let abigail = user("Abigail").await;
+            Rewards::award(&abigail, 1_200).await.unwrap();
+            abigail
+        })
+        .await;
+    // ...and a refund in the grace of points ageing out leaves the grace as it was.
+    cluster.travel_to("2027-01-06T09:00:00Z");
+    tiers_everywhere(&cluster).await;
+    cluster
+        .on(0, async || {
+            Rewards::award(&abigail, 100).key("order:2").await.unwrap();
+            Rewards::reverse(&abigail, "order:2").await.unwrap();
+        })
+        .await;
+    let kept = account(&cluster, &abigail).await;
+    assert_eq!(
+        (
+            kept.tier.as_deref(),
+            kept.tier_grace_until.map(|at| at.to_string()).as_deref()
+        ),
+        (Some("silver"), Some("2027-02-05T09:00:00Z"))
+    );
+    assert_eq!(
+        changes(&events),
+        [
+            (None, tier("silver")),
+            (tier("silver"), None),
+            (None, tier("silver"))
+        ]
+    );
+}

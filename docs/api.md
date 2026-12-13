@@ -61,7 +61,7 @@ setting out of range fails it the same way.
 | `owner.points()` | `i64`: the balance less what has expired, `0` before any |
 | `owner.points_history()` | `db::Builder<LedgerEntry>`, newest first |
 | `owner.points_account()` | `Option<PointsAccount>`, `None` before it earns |
-| `owner.tier()` | `Option<Tier>`, kept through its grace, not until `rewards:tiers` drops it |
+| `owner.tier()` | `Option<Tier>`, kept through the grace of points ageing out, not until `rewards:tiers` drops it; a reversal that takes it away drops it at once |
 | `owner.has_perk(perk)` | `bool` |
 | `account.owner::<M>()` | `Option<M>`: `None` for another model's account, or a deleted owner |
 
@@ -237,7 +237,7 @@ the plain message, the code, and the variant's fields. The developer's message i
 | `REWARDS_EXPIRY_WARNING_DAYS` | `14` | How long before they expire `PointsExpiringSoon` warns; `0` for never, at most 3,650 |
 | `REWARDS_ROUNDING` | `down` | How a rule's points round: laravel-currency's modes, such as `half_up` or `half_even`; `unnecessary` is a `Config` error |
 | `REWARDS_REVERSAL` | `allow_negative` | Or `up_to_balance`: what a reversal of spent points does |
-| `REWARDS_TIER_GRACE_DAYS` | `30` | How long a tier lasts once it no longer qualifies; at most 3,650 |
+| `REWARDS_TIER_GRACE_DAYS` | `30` | How long a tier lasts once points ageing out leave it short; at most 3,650. None for a reversal |
 
 In code, `config.section_mut::<RewardsConfig>()` has `expire_after_days`, `expiry_warning_days`,
 `rounding` (`Rounding`), `reversal` (`Reversal::AllowNegative` or `UpToBalance`) and
