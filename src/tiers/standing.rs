@@ -4,7 +4,7 @@ use laravel::time::{Dates, Timestamp, ToSpan};
 
 use crate::rules::reversal::forgiven;
 use crate::service_provider::Program;
-use crate::{EntryKind, LedgerEntry, PointsAccount, RewardsConfig, Tier, TierChanged};
+use crate::{EntryKind, LedgerEntry, Period, PointsAccount, RewardsConfig, Tier, TierChanged};
 
 /// Move the locked `account` to the tier its points earn, keeping a higher one through its
 /// grace, and dispatch `TierChanged` when it moves. The ledger runs it after every award, and a
@@ -92,17 +92,20 @@ async fn standing(
     // Down from a tier the program still has, even with the points just taken back: kept until
     // the grace ends, as points ageing out of the period are. One the reversal took away, or one
     // the program no longer has, is left at once...
-    let down = current.is_some_and(|current| {
+    let down = current.filter(|current| {
         target(earned + taken).is_none_or(|target| target.points < current.points)
     });
-    let grace = match account.tier_grace_until {
-        _ if !down => None,
-        None => {
+    // ...and the grace runs from when the points fell short, however late this sees it.
+    let grace = match (down, account.tier_grace_until) {
+        (None, _) => None,
+        (Some(_), Some(until)) => Some(until),
+        (Some(tier), None) => {
+            let short = fell_short(account, program.tier_period, tier.points, now).await?;
             let days = RewardsConfig::current().tier_grace_days;
-            (days > 0).then(|| now.plus(days.days()))
+            Some(short.unwrap_or(now).plus(days.days()))
         }
-        Some(until) => (until > now).then_some(until),
-    };
+    }
+    .filter(|until| *until > now);
     if grace.is_some() {
         to.clone_from(&account.tier);
     }
@@ -112,4 +115,39 @@ async fn standing(
         to.as_ref().map(|_| now)
     };
     Ok((to, since, grace))
+}
+
+/// When `account`'s points last fell short of `points` by ageing out of `period`, or `None` when
+/// they haven't earned it since the account reached its tier, as for a tier given by hand.
+async fn fell_short(
+    account: &PointsAccount,
+    period: Period,
+    points: i64,
+    now: Timestamp,
+) -> laravel::Result<Option<Timestamp>> {
+    // The last window to earn it ends after the account reached its tier...
+    let Some(from) = account.tier_since.and_then(|since| period.start(since)) else {
+        return Ok(None);
+    };
+    let entries: Vec<(Timestamp, i64)> = LedgerEntry::query()
+        .filter(
+            LedgerEntry::account_id.eq(account.id)
+                & LedgerEntry::kind.is_in([EntryKind::Earned, EntryKind::Reversed])
+                & LedgerEntry::created_at.ge(from),
+        )
+        .oldest(LedgerEntry::created_at)
+        .get()
+        .await?
+        .iter()
+        .map(|entry| (entry.created_at, entry.points - forgiven(entry)))
+        .collect();
+    let mut totals = vec![0];
+    for (_, points) in &entries {
+        totals.push(totals[totals.len() - 1] + points);
+    }
+    let before = |at: Timestamp| totals[entries.partition_point(|(made, _)| *made < at)];
+    Ok(entries.iter().rev().find_map(|(at, _)| {
+        let (start, end) = period.last_window(*at)?;
+        (end <= now && before(end) - before(start) >= points).then_some(end)
+    }))
 }

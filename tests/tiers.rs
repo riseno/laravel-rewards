@@ -125,7 +125,7 @@ async fn a_tier_is_kept_through_its_grace_then_dropped_by_rewards_tiers() {
         assert_eq!(account.tier.as_deref(), Some("silver"));
         assert_eq!(
             account.tier_grace_until.map(|at| at.to_string()).as_deref(),
-            Some("2027-02-05T09:00:00Z")
+            Some("2027-02-04T09:00:00Z")
         );
     }
 
@@ -287,6 +287,38 @@ async fn a_grace_thats_over_gives_nothing_before_rewards_tiers_runs() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_grace_runs_from_when_the_points_age_out_not_from_rewards_tiers() {
+    let cluster = servers(1, "30").await;
+    let (taylor, abigail) = cluster
+        .on(0, async || {
+            let (taylor, abigail) = (user("Taylor").await, user("Abigail").await);
+            Rewards::award(&taylor, 600).await.unwrap();
+            Rewards::award(&abigail, 1_200).await.unwrap();
+            (taylor, abigail)
+        })
+        .await;
+    cluster.travel_to("2026-06-01T09:00:00Z");
+    cluster
+        .on(0, async || Rewards::award(&taylor, 600).await.unwrap())
+        .await;
+
+    // January's points aged out on 2027-01-05, leaving Taylor 600, and the grace ended on
+    // 2027-02-04, with no `rewards:tiers` since...
+    cluster.travel_to("2027-02-09T09:00:00Z");
+    cluster
+        .on(0, async || {
+            assert_eq!(taylor.tier().await.unwrap(), None);
+            let review = Rewards::earn(&taylor, "review").await.unwrap().unwrap();
+            assert_eq!(review.points, 100);
+        })
+        .await;
+    // ...so the first run drops Abigail at once, rather than starting her grace.
+    tiers_everywhere(&cluster).await;
+    let dropped = account(&cluster, &abigail).await;
+    assert_eq!((dropped.tier, dropped.tier_grace_until), (None, None));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refund_of_spent_points_takes_back_the_tier_they_earned() {
     let cluster = servers_with(
         1,
@@ -343,7 +375,7 @@ async fn a_reversal_that_takes_a_tier_away_drops_it_at_once() {
             kept.tier.as_deref(),
             kept.tier_grace_until.map(|at| at.to_string()).as_deref()
         ),
-        (Some("silver"), Some("2027-02-05T09:00:00Z"))
+        (Some("silver"), Some("2027-02-04T09:00:00Z"))
     );
     assert_eq!(
         changes(&events),

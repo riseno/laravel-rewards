@@ -151,6 +151,15 @@ impl Period {
         };
         self.start(at).map(|start| start.plus(length))
     }
+
+    /// The last window that counts points earned at `at`, from and until when: the days from
+    /// `at`, or the calendar period that holds it, or `None` for all time.
+    pub(crate) fn last_window(self, at: Timestamp) -> Option<(Timestamp, Timestamp)> {
+        match self {
+            Self::Days(days) => Some((at, at.plus(i64::from(days).days()))),
+            _ => self.start(at).zip(self.end(at)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -182,5 +191,21 @@ mod tests {
         assert_eq!(end(Period::Year).as_deref(), Some("2027-01-01T00:00:00Z"));
         assert_eq!(end(Period::Days(30)), None, "it rolls on its oldest entry");
         assert_eq!(end(Period::Lifetime), None);
+
+        let window = |period: Period| {
+            period
+                .last_window(at)
+                .map(|(from, until)| (from.to_string(), until.to_string()))
+        };
+        let both = |from: &str, until: &str| Some((from.to_owned(), until.to_owned()));
+        assert_eq!(
+            window(Period::Month),
+            both("2026-07-01T00:00:00Z", "2026-08-01T00:00:00Z")
+        );
+        assert_eq!(
+            window(Period::Days(30)),
+            both("2026-07-15T13:45:00Z", "2026-08-14T13:45:00Z")
+        );
+        assert_eq!(window(Period::Lifetime), None);
     }
 }
