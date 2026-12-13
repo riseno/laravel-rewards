@@ -322,9 +322,10 @@ providers.add(
 # }
 ```
 
-- **`ticketing`**: a paid order earns the rule on its total for its user, keyed
-  `ticketing_order:{id}`, and each refund takes back its share, keyed `ticketing_refund:{id}`. An
-  order without a user, or whose user is gone, earns nothing.
+- **`ticketing`**: a paid order earns the rule for its user on its total less the refunds it has
+  by then, never below zero, keyed `ticketing_order:{id}`, and each later refund takes back its
+  share, keyed `ticketing_refund:{id}`. An order without a user, or whose user is gone, earns
+  nothing.
 - **`invoices`**: a paid invoice made out to a `User` (`Invoice::make().buyer(&user)`) earns on its
   total less its credit notes, keyed `invoice:{id}`, and each later credit note takes back its
   share, keyed `credit_note:{id}`. An invoice made from a ticketing order uses the order's keys,
@@ -412,8 +413,6 @@ let (first, second) = tokio::join!(Rewards::deduct(&user, 80), Rewards::deduct(&
 ## Not supported yet
 
 - laravel-ticketing's outbox runs in no organization, so orders earn in organization 0.
-- A `RefundIssued` heard before its `OrderPaid` takes nothing back (`NotEarned`, logged), and
-  isn't tried again.
 - laravel-ticketing's `RefundFailed` isn't heard.
 - A refund of points from a `.points(n)` rule is refused and logged, by the integrations too.
 

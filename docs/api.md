@@ -154,8 +154,8 @@ once.
 
 | Event | Does | Key |
 | --- | --- | --- |
-| laravel-ticketing `OrderPaid` | Earns the rule on `total` for the `M` whose key is `user_id`, with `{"order": id}` | `ticketing_order:{order_id}` |
-| laravel-ticketing `RefundIssued` | Takes back the refund's `amount` share of that | `ticketing_refund:{refund_id}` |
+| laravel-ticketing `OrderPaid` | Earns the rule on `total` less the order's refunds that aren't `Failed`, at least 0, for the `M` whose key is `user_id`, with `{"order": id, "refunds": [ids]}` | `ticketing_order:{order_id}` |
+| laravel-ticketing `RefundIssued` | Takes back the refund's `amount` share of that, unless the order's `refunds` has it | `ticketing_refund:{refund_id}` |
 | laravel-invoices `InvoicePaid` | Earns the rule on `total` less `credited`, for an invoice (not a credit note) whose `buyer_type` is `M`'s table, with `{"invoice": id}` | `invoice:{id}` |
 | laravel-invoices `InvoiceCredited` | Takes back the credit note's `total` share of that | `credit_note:{id}` |
 

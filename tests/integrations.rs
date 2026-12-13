@@ -13,7 +13,10 @@ use laravel_invoices::{
     Party,
 };
 use laravel_rewards::prelude::*;
-use laravel_ticketing::{OrderPaid, RefundIssued};
+use laravel_ticketing::{
+    FakeGateway, HasTickets, OrderPaid, Refund, RefundIssued, RefundStatus,
+    TicketingServiceProvider,
+};
 use serde_json::json;
 use tokio::sync::Mutex;
 
@@ -22,13 +25,14 @@ use tokio::sync::Mutex;
 static RACES: Mutex<()> = Mutex::const_new(());
 
 impl HasInvoices for User {}
+impl HasTickets for User {}
 
 fn usd(amount: &str) -> Money {
     Money::of(amount, "USD").unwrap()
 }
 
-/// `n` servers that give 1 point a dollar of each paid order and invoice, and sell as Studio
-/// Nord.
+/// `n` servers that sell tickets with the fake gateway, give 1 point a dollar of each paid order
+/// and invoice, and sell as Studio Nord.
 async fn shop(n: usize) -> Cluster {
     let cluster = cluster_with(n, |url, _| {
         application(url)
@@ -42,6 +46,7 @@ async fn shop(n: usize) -> Cluster {
                 ("INVOICES_SELLER_EMAIL", "billing@studio-nord.example"),
             ])
             .with_providers(|providers| {
+                providers.add(TicketingServiceProvider::new());
                 providers.add(InvoicesServiceProvider::new());
                 providers.add(
                     RewardsServiceProvider::new()
@@ -201,6 +206,56 @@ async fn ten_servers_hearing_each_invoice_and_credit_note_again_earn_and_take_ba
             // A credit note is marked paid once its money has gone back, which earns nothing...
             credited.credit_note.mark_paid().await.unwrap();
             assert_eq!(taylor.points().await.unwrap(), 80);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_heard_after_its_refund_earns_on_what_it_kept() {
+    let cluster = shop(1).await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            let concert = laravel_ticketing::Event::create()
+                .name("Rust Fest")
+                .await
+                .unwrap();
+            let ga = concert
+                .ticket_types()
+                .create()
+                .name("General admission")
+                .capacity(10)
+                .price(usd("40.00"))
+                .await
+                .unwrap();
+            let hold = ga.hold(3).for_user(&taylor).await.unwrap();
+            let checkout = hold.checkout().await.unwrap();
+            let gateway = laravel::resolve::<FakeGateway>().await.unwrap();
+            gateway.pay(&checkout.session_id).await.unwrap();
+            let order = checkout.order;
+            let refund = order.refund().amount(usd("40.00")).await.unwrap();
+            // ...and another the gateway couldn't pay back, so the money stayed with the shop.
+            let failed = order.refund().amount(usd("40.00")).await.unwrap();
+            Refund::query()
+                .filter(Refund::id.eq(failed.id))
+                .update()
+                .status(RefundStatus::Failed)
+                .await
+                .unwrap();
+            // The outbox delivers in no order: the refund first, which has nothing to take back
+            // yet, then the order, then both refunds again, which the order already left out...
+            let issued = refund_issued(refund.id, order.id, Some(taylor.id), "40.00");
+            event::dispatch(issued.clone()).await.unwrap();
+            event::dispatch(order_paid(order.id, Some(taylor.id), "120.00"))
+                .await
+                .unwrap();
+            let kept = [format!("80 ticketing_order:{}", order.id)];
+            assert_eq!(moved(&taylor).await, kept);
+            event::dispatch(issued).await.unwrap();
+            event::dispatch(refund_issued(failed.id, order.id, Some(taylor.id), "40.00"))
+                .await
+                .unwrap();
+            assert_eq!(moved(&taylor).await, kept);
         })
         .await;
 }

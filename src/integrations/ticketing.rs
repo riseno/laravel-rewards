@@ -1,21 +1,29 @@
-//! laravel-ticketing's paid orders earn, keyed `ticketing_order:{order_id}`, and their refunds
-//! take back their share, keyed `ticketing_refund:{refund_id}`.
+//! laravel-ticketing's paid orders earn on what their refunds so far left, keyed
+//! `ticketing_order:{order_id}`, and their later refunds take back their share, keyed
+//! `ticketing_refund:{refund_id}`.
 
 use std::sync::Arc;
 
 use laravel::event::Event;
-use laravel_ticketing::{OrderPaid, RefundIssued};
+use laravel_currency::Money;
+use laravel_ticketing::{OrderPaid, Refund, RefundIssued, RefundStatus};
 use serde_json::json;
 
 use super::{owner, settle};
-use crate::{HasPoints, Rewards, RewardsServiceProvider};
+use crate::models::ledger::{keyed, locked};
+use crate::models::owner::Owner;
+use crate::{EntryKind, Error, HasPoints, Rewards, RewardsServiceProvider};
 
 impl RewardsServiceProvider {
     /// Earn the rule `rule` on each laravel-ticketing order's total for the `M` whose key is its
     /// `user_id`, on `OrderPaid`, and take back each refund's share of it on `RefundIssued`. The
-    /// outbox delivers an event at least once, on any server, and each earns or takes back
-    /// once. An order without a user, or whose user no longer exists, earns nothing. Give `rule`
-    /// a `per`, as a refund takes back the share of the spend it is.
+    /// outbox delivers an event at least once, on any server, in no set order, and each earns or
+    /// takes back once: an order earns on its total less the refunds it has by then that didn't
+    /// fail, never below zero, and those refunds take nothing back when they're heard. An order
+    /// without a user, or whose user no longer exists, earns nothing. Orders carry no
+    /// organization, so the points land in the one current when the outbox publishes, which is
+    /// none from its tick or `ticketing:outbox`. Give `rule` a `per`, as a refund takes back the
+    /// share of the spend it is.
     ///
     /// ```
     /// use laravel_rewards::prelude::*;
@@ -38,11 +46,32 @@ impl RewardsServiceProvider {
                         let Some(user) = owner::<M>(paid.user_id).await? else {
                             return Ok(());
                         };
-                        let earned = Rewards::earn(&user, rule)
-                            .spend(paid.total)
-                            .metadata(json!({ "order": paid.order_id }))
-                            .key(format!("ticketing_order:{}", paid.order_id))
-                            .await;
+                        // Under the account's lock, so a refund heard meanwhile waits and finds
+                        // whether the order left it out...
+                        let earned = locked(&Owner::of(&user), async |_| {
+                            let refunds = Refund::query()
+                                .filter(Refund::order_id.eq(paid.order_id))
+                                .get()
+                                .await?;
+                            // ...a failed one's money stayed with the shop, as laravel-ticketing
+                            // counts it.
+                            let mut kept = paid.total;
+                            for refund in &refunds {
+                                if refund.status != RefundStatus::Failed {
+                                    kept = kept.subtract(refund.amount).map_err(Error::from)?;
+                                }
+                            }
+                            let ids: Vec<i64> = refunds.iter().map(|refund| refund.id).collect();
+                            Rewards::earn(&user, rule.as_str())
+                                .spend(Money {
+                                    amount: kept.amount.max(0),
+                                    ..kept
+                                })
+                                .metadata(json!({ "order": paid.order_id, "refunds": ids }))
+                                .key(format!("ticketing_order:{}", paid.order_id))
+                                .await
+                        })
+                        .await;
                         settle("OrderPaid", earned)
                     }
                 })
@@ -50,11 +79,31 @@ impl RewardsServiceProvider {
                     let Some(user) = owner::<M>(refund.user_id).await? else {
                         return Ok(());
                     };
-                    let reversed =
-                        Rewards::reverse(&user, format!("ticketing_order:{}", refund.order_id))
-                            .refund(refund.amount)
-                            .key(format!("ticketing_refund:{}", refund.refund_id))
-                            .await;
+                    let order = format!("ticketing_order:{}", refund.order_id);
+                    let reverse = Rewards::reverse(&user, order.as_str())
+                        .refund(refund.amount)
+                        .key(format!("ticketing_refund:{}", refund.refund_id));
+                    // An owner without an account earned nothing, and the reversal says so
+                    // without making one...
+                    let owner = Owner::of(&user);
+                    if !owner.account().exists().await? {
+                        return settle("RefundIssued", reverse.await);
+                    }
+                    let reversed = locked(&owner, async |account| {
+                        let left_out = keyed(account, Some(&order), EntryKind::Earned)
+                            .await?
+                            .is_some_and(|earned| {
+                                let ids = earned.metadata["refunds"].as_array();
+                                ids.into_iter()
+                                    .flatten()
+                                    .any(|id| id.as_i64() == Some(refund.refund_id))
+                            });
+                        if left_out {
+                            return Ok(None);
+                        }
+                        reverse.await
+                    })
+                    .await;
                     settle("RefundIssued", reversed)
                 });
         }));
