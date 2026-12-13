@@ -57,7 +57,7 @@ setting out of range fails it the same way.
 | `Rewards::earn(&owner, rule)` | The rule's points, times the tier's multiplier, rounded once, within its cap; `PointsEarned`. `UnknownRule`, `CapReached`, `WrongCurrency` |
 | `PendingEarn`: `.spend(Money)`, `.metadata(json)`, `.key(key)` | Then `.await` for `Option<LedgerEntry>`: `None` when it earns 0 |
 | `Rewards::reverse(&owner, key)` | Takes back what `key` earned: a `Reversed` entry; `PointsReversed`. `NotEarned` for a key nothing earned with |
-| `PendingReversal`: `.refund(Money)`, `.for_(reason)`, `.key(key)` | The refund's share of the spend, else all that's left; its key is `reverse:{key}` unless given. `.await` for `Option<LedgerEntry>`: `None` when nothing is left |
+| `PendingReversal`: `.refund(Money)`, `.for_(reason)`, `.key(key)` | The refund's share of the spend, else all that's left; its key is `reverse:{key}` unless given. `.await` for `Option<LedgerEntry>`: `None` when nothing is left, and an entry of 0 for a refund too small for a point |
 | `owner.points()` | `i64`: the balance less what has expired, `0` before any |
 | `owner.points_history()` | `db::Builder<LedgerEntry>`, newest first |
 | `owner.points_account()` | `Option<PointsAccount>`, `None` before it earns |
@@ -66,7 +66,7 @@ setting out of range fails it the same way.
 | `account.owner::<M>()` | `Option<M>`: `None` for another model's account, or a deleted owner |
 
 A key is unique to the account: a second call with one writes nothing and returns the first
-call's entry, or redemption. Spending (`deduct`, `redeem`) writes off what has expired first,
+call's entry, or redemption, and a key another kind of change used is `Invalid`. Spending (`deduct`, `redeem`) writes off what has expired first,
 and takes the oldest points first. A reversal of points already spent takes the balance below 0,
 or with `Reversal::UpToBalance` takes what it can and writes `{"forgiven": n}` in the entry's
 metadata. A refund of a `.points(n)` rule's entry, which had no spend, is `Error::Invalid`.

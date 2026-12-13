@@ -105,6 +105,31 @@ async fn a_key_makes_it_once_and_returns_the_first_entry() {
             let jordan = user("Jordan").await;
             Rewards::award(&jordan, 5).key("signup").await.unwrap();
             assert_eq!(jordan.points().await.unwrap(), 5);
+
+            // ...but a key one kind of change used is refused for another, as a deduction that
+            // returned the award would pass for points spent...
+            assert!(
+                Rewards::deduct(&taylor, 40)
+                    .key("signup")
+                    .await
+                    .unwrap_err()
+                    .is_invalid()
+            );
+            assert!(
+                Rewards::award(&taylor, 10)
+                    .key("raffle:1")
+                    .await
+                    .unwrap_err()
+                    .is_invalid()
+            );
+            assert!(
+                Rewards::reverse(&taylor, "signup")
+                    .key("signup")
+                    .await
+                    .unwrap_err()
+                    .is_invalid()
+            );
+            assert_eq!(taylor.points().await.unwrap(), 40);
         })
         .await;
 }

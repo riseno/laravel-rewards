@@ -144,7 +144,7 @@ impl PendingPoints {
             .into());
         }
         locked(&self.owner, async |account| {
-            if let Some(entry) = keyed(account, self.key.as_deref()).await? {
+            if let Some(entry) = keyed(account, self.key.as_deref(), self.kind).await? {
                 return Ok(entry);
             }
             let earns = self.kind == EntryKind::Earned;
@@ -222,18 +222,30 @@ pub(crate) async fn locked<T>(
     .await
 }
 
-/// The entry already written on the locked `account` with `key`, if any.
+/// The entry already written on the locked `account` with `key`, if any, and an error if it's
+/// another `kind` of change's: a deduction's key that returned an award would pass for spent.
 pub(crate) async fn keyed(
     account: &PointsAccount,
     key: Option<&str>,
+    kind: EntryKind,
 ) -> laravel::Result<Option<LedgerEntry>> {
     let Some(key) = key else {
         return Ok(None);
     };
-    LedgerEntry::query()
+    let entry = LedgerEntry::query()
         .filter(LedgerEntry::account_id.eq(account.id) & LedgerEntry::idempotency_key.eq(key))
         .first()
-        .await
+        .await?;
+    if let Some(entry) = &entry
+        && entry.kind != kind
+    {
+        return Err(Error::invalid(format!(
+            "the key {key:?} was used for a change of kind {:?}, not {kind:?}: give each change a key of its own",
+            entry.kind
+        ))
+        .into());
+    }
+    Ok(entry)
 }
 
 /// Write `posting` on the locked `account`, with the balance after it, and move the account's

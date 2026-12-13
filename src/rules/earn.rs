@@ -110,7 +110,7 @@ impl PendingEarn {
     async fn post(self) -> laravel::Result<Option<LedgerEntry>> {
         let program = laravel::resolve::<Program>().await?;
         locked(&self.owner, async |account| {
-            if let Some(entry) = keyed(account, self.key.as_deref()).await? {
+            if let Some(entry) = keyed(account, self.key.as_deref(), EntryKind::Earned).await? {
                 return Ok(Some(entry));
             }
             let rule = program

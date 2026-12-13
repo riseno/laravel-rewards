@@ -129,7 +129,8 @@ match Rewards::deduct(&user, 300).for_("donation").await {
   `Period::Day`, `Week` (from Monday), `Month` and `Year` are calendar periods in UTC,
   `Period::Days(30)` the 30 days before now, and `Period::Lifetime` all time.
 - **Keys** make a change once: a second call with the key returns the first entry, so a retried
-  job or webhook never pays twice. A rule's key is also what a refund takes back by.
+  job or webhook never pays twice. A key one kind of change used, such as an award, is `Invalid`
+  for another, such as a deduction. A rule's key is also what a refund takes back by.
 - **The balance**: `user.points()` is what they can spend now, less what has expired.
   `user.points_history()` is a query on their ledger, newest first, for `.limit(..)`,
   `.paginate(..)` and filters; `user.points_account()` holds the cached balance and tier. The
@@ -159,7 +160,8 @@ Rewards::reverse(&user, "order:7").await?;        // takes back the 70 left
 ```
 
 - A refund takes back its share of the spend. Shares add up, so refunds that add up to the spend
-  take back everything, however each rounds. Without `.refund(..)` it takes back all that's left.
+  take back everything, however each rounds: one too small for a point writes an entry of 0 that
+  the next counts. Without `.refund(..)` it takes back all that's left.
 - Each reversal happens once: for its `.key(..)`, or `reverse:{key}` without one.
 - Points that expired, or that were taken back already, write nothing and return `None`.
 - Points that were spent already make the balance negative, which is the only way one goes below
@@ -407,7 +409,6 @@ let (first, second) = tokio::join!(Rewards::deduct(&user, 80), Rewards::deduct(&
 - laravel-ticketing's outbox runs in no organization, so orders earn in organization 0.
 - A `RefundIssued` heard before its `OrderPaid` takes nothing back (`NotEarned`, logged), and
   isn't tried again.
-- A reversal for an owner with no account can leave an empty account.
 - laravel-ticketing's `RefundFailed` isn't heard.
 - A refund of points from a `.points(n)` rule is refused and logged, by the integrations too.
 

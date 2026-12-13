@@ -176,7 +176,7 @@ impl PendingRedemption {
         let fulfilments = laravel::resolve::<Fulfilments>().await?;
         // The redemption, and what it takes to hand it over unless a keyed call made it before...
         let (held, new) = locked(&self.owner, async |account| {
-            if let Some(entry) = keyed(account, self.key.as_deref()).await? {
+            if let Some(entry) = keyed(account, self.key.as_deref(), EntryKind::Redeemed).await? {
                 let Some(id) = entry.metadata.get("redemption").and_then(Value::as_i64) else {
                     return Err(Error::invalid(format!(
                         "the key {:?} was used for points that aren't a redemption: give each redemption a key of its own",

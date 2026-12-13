@@ -266,6 +266,7 @@ async fn an_order_or_invoice_that_isnt_an_existing_users_earns_nothing() {
                 .await
                 .unwrap();
             assert_eq!(LedgerEntry::query().count().await.unwrap(), 0);
+            assert_eq!(PointsAccount::query().count().await.unwrap(), 0);
         })
         .await;
 }

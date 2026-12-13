@@ -111,8 +111,12 @@ impl PendingReversal {
         let key = self
             .key
             .unwrap_or_else(|| format!("reverse:{}", self.earned));
+        // An owner who never earned has no account, and a reversal doesn't make one for them...
+        if !self.owner.account().exists().await? {
+            return Err(Error::NotEarned { key: self.earned }.into());
+        }
         locked(&self.owner, async |account| {
-            if let Some(entry) = keyed(account, Some(&key)).await? {
+            if let Some(entry) = keyed(account, Some(&key), EntryKind::Reversed).await? {
                 return Ok(Some(entry));
             }
             let earned = LedgerEntry::query()
@@ -153,10 +157,12 @@ impl PendingReversal {
                     share(&earned, refund, refunded, config.rounding)?
                 }
             };
-            let take = (share - taken).max(0);
-            if take == 0 {
+            if taken >= earned.points {
                 return Ok(None);
             }
+            // A refund too small for a point still writes its entry, so its spend counts in the
+            // share of the refunds after it...
+            let take = (share - taken).max(0);
             let points = if config.reversal == Reversal::UpToBalance {
                 take.min(account.balance.max(0))
             } else {

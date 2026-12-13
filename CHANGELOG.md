@@ -6,13 +6,14 @@ The first version: loyalty points for Laravel Rust 0.3, on SQLite, PostgreSQL an
 [README](README.md) shows each part and [docs/api.md](docs/api.md) lists every item.
 
 - An append-only ledger per owner (`HasPoints`): `Rewards::award` and `deduct`, idempotency keys,
-  and a cached balance that each change moves under the account's lock.
+  each for one kind of change, and a cached balance that each change moves under the account's
+  lock.
 - Earning rules with `.points(n)`, `.per(amount, n)` and caps per `Period`, rounded by
   `REWARDS_ROUNDING`.
 - Points that expire oldest first after `REWARDS_EXPIRE_AFTER_DAYS`, with the hourly
   `rewards:expire` writing them off and warning `REWARDS_EXPIRY_WARNING_DAYS` before.
-- `Rewards::reverse` with `.refund(amount)` shares, below zero or `up_to_balance` as
-  `REWARDS_REVERSAL` says.
+- `Rewards::reverse` with `.refund(amount)` shares that add up to every point however small each
+  refund is, below zero or `up_to_balance` as `REWARDS_REVERSAL` says.
 - Tiers with multipliers and perks over a tier period, a grace of `REWARDS_TIER_GRACE_DAYS`, and the
   daily `rewards:tiers`.
 - A rewards catalog with stock that never oversells, coupons, credit and fulfilments of the

@@ -248,6 +248,12 @@ async fn a_reversal_takes_back_all_an_earn_gave_once() {
                 }
             );
             assert_eq!(taylor.points().await.unwrap(), 0);
+
+            // An owner who never earned is refused without an account made for them...
+            let riley = user("Riley").await;
+            let unknown = Rewards::reverse(&riley, "order:1").await.unwrap_err();
+            assert!(unknown.is_not_earned());
+            assert!(riley.points_account().await.unwrap().is_none());
         })
         .await;
 }
@@ -303,6 +309,38 @@ async fn refunds_take_back_their_share_and_add_up_to_every_point() {
                 .await
                 .unwrap_err();
             assert!(unspent.is_invalid());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refunds_each_too_small_for_a_point_still_add_up_to_every_point() {
+    let cluster = one().await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            Rewards::earn(&taylor, "purchase")
+                .spend(usd("10.00"))
+                .key("order:1")
+                .await
+                .unwrap();
+            // Twenty refunds of 50 cents, each less than the dollar a point is...
+            for i in 0..20 {
+                let entry = Rewards::reverse(&taylor, "order:1")
+                    .refund(usd("0.50"))
+                    .key(format!("refund:{i}"))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(entry.points, -(i % 2), "refund {i}");
+            }
+            let again = Rewards::reverse(&taylor, "order:1")
+                .refund(usd("0.50"))
+                .key("refund:0")
+                .await;
+            assert_eq!(again.unwrap().unwrap().points, 0);
+            assert_eq!(ledger(&taylor).await.len(), 21);
+            assert_eq!(taylor.points().await.unwrap(), 0);
         })
         .await;
 }
