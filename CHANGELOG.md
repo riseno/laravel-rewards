@@ -24,7 +24,8 @@ The first version: loyalty points for Laravel Rust 0.3, on SQLite, PostgreSQL an
 - Seven events dispatched on commit, and `.notify::<M>()` mail for expiring points and tier changes.
 - Features `organization` (a program per laravel-organization organization), `ticketing` and
   `invoices` (paid orders and invoices earn, refunds and credit notes take back): an order earns
-  on what its refunds by then left, an invoice in its own organization, and an invoice
-  laravel-ticketing made from an order nothing, as the order earns.
+  on what its refunds by then left, outside any organization whichever is current, an invoice in
+  its own organization, and an invoice laravel-ticketing made from an order nothing, as the order
+  earns.
 - `laravel_rewards::testing` assertions, and errors with a status, a customer message and a JSON
   body.

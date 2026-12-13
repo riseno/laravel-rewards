@@ -373,8 +373,9 @@ providers.add(
 
 - **`ticketing`**: a paid order earns the rule for its user on its total less the refunds it has
   by then, never below zero, keyed `ticketing_order:{id}`, and each later refund takes back its
-  share, keyed `ticketing_refund:{id}`. An order without a user, or whose user is gone, earns
-  nothing.
+  share, keyed `ticketing_refund:{id}`. With `organization`, that's outside any organization
+  (0), whichever is current when the outbox publishes. An order without a user, or whose user is
+  gone, earns nothing.
 - **`invoices`**: a paid invoice made out to a `User` (`Invoice::make().buyer(&user)`) earns on its
   total less its credit notes, keyed `invoice:{id}`, and each later credit note takes back its
   share, keyed `credit_note:{id}`. With `organization`, that's in the program of the invoice's
@@ -468,8 +469,8 @@ let (first, second) = tokio::join!(Rewards::deduct(&user, 80), Rewards::deduct(&
 
 ## Not supported yet
 
-- laravel-ticketing's orders carry no organization and its outbox runs in none, so orders earn
-  outside any organization (0).
+- Ticketing points per organization: laravel-ticketing's orders carry no organization, so orders
+  always earn outside any (0).
 - laravel-ticketing's `RefundFailed` isn't heard.
 - A refund of points from a `.points(n)` rule is refused and logged, by the integrations too.
 

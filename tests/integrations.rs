@@ -104,6 +104,30 @@ async fn tickets(buyer: impl IntoBuyer) -> Invoice {
         .unwrap()
 }
 
+/// Acme, organization 5, as a request that identified it holds it.
+#[cfg(feature = "organization")]
+fn acme() -> laravel_organization::Organization {
+    serde_json::from_value(json!({
+        "id": 5, "owner_id": 1, "name": "Acme", "slug": "acme", "personal": false,
+        "settings": {}, "deleted_at": null, "suspended_at": null,
+        "created_at": "2026-12-11T09:30:00Z", "updated_at": "2026-12-11T09:30:00Z",
+    }))
+    .unwrap()
+}
+
+/// Each account's organization and balance, by organization.
+#[cfg(feature = "organization")]
+async fn accounts() -> Vec<(i64, i64)> {
+    PointsAccount::query()
+        .order_by(PointsAccount::organization_id)
+        .get()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|account| (account.organization_id, account.balance))
+        .collect()
+}
+
 /// Each of `owner`'s entries as its points and its key, such as `25 ticketing_order:1`, sorted.
 async fn moved(owner: &User) -> Vec<String> {
     let mut moved: Vec<String> = owner
@@ -327,32 +351,49 @@ async fn an_invoice_earns_in_its_organization_whichever_is_current() {
             drop(events);
             ticketed.invoice.source_type = Some("ticketing_orders".into());
             ticketed.invoice.source_id = Some(7);
-            let acme: Organization = serde_json::from_value(json!({
-                "id": 5, "owner_id": 1, "name": "Acme", "slug": "acme", "personal": false,
-                "settings": {}, "deleted_at": null, "suspended_at": null,
-                "created_at": "2026-12-11T09:30:00Z", "updated_at": "2026-12-11T09:30:00Z",
-            }))
-            .unwrap();
             // Acme's invoice paid and credited from a webhook, in no organization, and the
             // invoice of ticketing order 7 marked paid in Acme, as the outbox earns the order in
             // none...
             event::dispatch(paid).await.unwrap();
             event::dispatch(credited).await.unwrap();
-            acme.make_current();
+            acme().make_current();
             event::dispatch(ticketed).await.unwrap();
             Organization::forget_current();
             event::dispatch(order_paid(7, Some(taylor.id), "120.00"))
                 .await
                 .unwrap();
-            let accounts: Vec<(i64, i64)> = PointsAccount::query()
-                .order_by(PointsAccount::organization_id)
-                .get()
+            assert_eq!(accounts().await, [(0, 120), (5, 80)]);
+        })
+        .await;
+}
+
+#[cfg(feature = "organization")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_and_its_refund_land_outside_any_organization_whichever_is_current() {
+    let cluster = shop(2).await;
+    let taylor = cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            // The outbox publishes in a request that identified Acme...
+            acme().make_current();
+            event::dispatch(order_paid(1, Some(taylor.id), "100.00"))
                 .await
-                .unwrap()
-                .into_iter()
-                .map(|account| (account.organization_id, account.balance))
-                .collect();
-            assert_eq!(accounts, [(0, 120), (5, 80)]);
+                .unwrap();
+            event::dispatch(refund_issued(1, 1, Some(taylor.id), "30.00"))
+                .await
+                .unwrap();
+            assert_eq!(taylor.points().await.unwrap(), 0);
+            taylor
+        })
+        .await;
+
+    cluster
+        .on(1, async || {
+            assert_eq!(
+                moved(&taylor).await,
+                ["-30 ticketing_refund:1", "100 ticketing_order:1"]
+            );
+            assert_eq!(accounts().await, [(0, 70)]);
         })
         .await;
 }

@@ -134,7 +134,7 @@ impl PendingEarn {
     }
 
     /// In organization `id`'s program, whichever is current.
-    #[cfg(feature = "invoices")]
+    #[cfg(any(feature = "invoices", feature = "ticketing"))]
     pub(crate) fn organization(mut self, id: i64) -> Self {
         self.owner.organization = id;
         self

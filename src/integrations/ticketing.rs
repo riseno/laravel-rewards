@@ -1,5 +1,5 @@
-//! laravel-ticketing's paid orders earn on what their refunds so far left, keyed
-//! `ticketing_order:{order_id}`, and their later refunds take back their share, keyed
+//! laravel-ticketing's paid orders earn outside any organization on what their refunds so far
+//! left, keyed `ticketing_order:{order_id}`, and their later refunds take back their share, keyed
 //! `ticketing_refund:{refund_id}`.
 
 use std::sync::Arc;
@@ -21,9 +21,9 @@ impl RewardsServiceProvider {
     /// takes back once: an order earns on its total less the refunds it has by then that didn't
     /// fail, never below zero, and those refunds take nothing back when they're heard. An order
     /// without a user, or whose user no longer exists, earns nothing. Orders carry no
-    /// organization, so the points land in the one current when the outbox publishes, which is
-    /// none from its tick or `ticketing:outbox`. Give `rule` a `per`, as a refund takes back the
-    /// share of the spend it is.
+    /// organization, so the points are outside any (organization 0), whichever is current when
+    /// the outbox publishes. Give `rule` a `per`, as a refund takes back the share of the spend
+    /// it is.
     ///
     /// ```
     /// use laravel_rewards::prelude::*;
@@ -48,7 +48,7 @@ impl RewardsServiceProvider {
                         };
                         // Under the account's lock, so a refund heard meanwhile waits and finds
                         // whether the order left it out...
-                        let earned = locked(&Owner::of(&user), async |_| {
+                        let earned = locked(&outside(&user), async |_| {
                             let refunds = Refund::query()
                                 .filter(Refund::order_id.eq(paid.order_id))
                                 .get()
@@ -63,6 +63,7 @@ impl RewardsServiceProvider {
                             }
                             let ids: Vec<i64> = refunds.iter().map(|refund| refund.id).collect();
                             Rewards::earn(&user, rule.as_str())
+                                .organization(0)
                                 .spend(Money {
                                     amount: kept.amount.max(0),
                                     ..kept
@@ -81,11 +82,12 @@ impl RewardsServiceProvider {
                     };
                     let order = format!("ticketing_order:{}", refund.order_id);
                     let reverse = Rewards::reverse(&user, order.as_str())
+                        .organization(0)
                         .refund(refund.amount)
                         .key(format!("ticketing_refund:{}", refund.refund_id));
                     // An owner without an account earned nothing, and the reversal says so
                     // without making one...
-                    let owner = Owner::of(&user);
+                    let owner = outside(&user);
                     if !owner.account().exists().await? {
                         return settle("RefundIssued", reverse.await);
                     }
@@ -108,5 +110,13 @@ impl RewardsServiceProvider {
                 });
         }));
         self
+    }
+}
+
+/// `user`'s points outside any organization, where orders earn.
+fn outside<M: HasPoints>(user: &M) -> Owner {
+    Owner {
+        organization: 0,
+        ..Owner::of(user)
     }
 }

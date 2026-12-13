@@ -166,9 +166,8 @@ once.
 An invoice whose source is a `ticketing_orders` or `ticketing_refunds` row, and its credit
 notes, earn and take back nothing, as `OrderPaid` and `RefundIssued` do it for the order. With
 the `organization` feature, an invoice's points are in the program of its `organization_id`
-(`0` for none), whichever organization is current, and an order's in the current one, which is
-none from laravel-ticketing's outbox. An order without a user, or an owner that no longer
-exists, earns nothing. The package's refusals are logged (`CapReached` and `NotEarned` at
+(`0` for none), whichever organization is current, and an order's always outside any (`0`), as
+orders carry none. An order without a user, or an owner that no longer exists, earns nothing. The package's refusals are logged (`CapReached` and `NotEarned` at
 `debug`, the rest at `warn`) and the listener succeeds; any other error fails it, so the outbox
 delivers the event again.
 
