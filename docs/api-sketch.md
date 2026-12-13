@@ -27,6 +27,7 @@ impl HasPoints for User {}
 // Earn: the common case is one line
 Rewards::award(&user, 50).for_("signup").await?;                  // 50 points, exactly
 Rewards::earn(&user, "review").await?;                            // 10 × the tier's multiplier, up to 50 a day
+Rewards::earn(&user, "review").multiplier(2.0).await?;           // shipped: 20 on double-points day
 Rewards::earn(&user, "purchase").spend(order.total).key(format!("order:{}", order.id)).await?;
 
 // Read
@@ -63,7 +64,7 @@ laravel_rewards::testing::assert_balance(&user, 1_240).await;
 | `LedgerEntry` | A model: one row of the append-only ledger, with a reason, metadata and a key |
 | `Rule` | A way to earn: fixed points, or points per amount spent, with an optional cap per period |
 | `Tier` | A level reached by points earned over a period, with a multiplier and perks |
-| `Period` | `Day`, `Week`, `Month`, `Year` (calendar, UTC), `Days(n)` (rolling), `Lifetime` |
+| `Period` | `Day`, `Week`, `Month`, `Year` (calendar, UTC, or a cap's `.in_timezone(..)`), `Days(n)` (rolling), `Lifetime` |
 | `Reward`, `Redemption` | Models: a catalog item with a cost and stock, and one customer's claim on it |
 | `Fulfils`, `Fulfilment` | The app's hook that hands a reward over, and what it did; built-in `Coupon` and `Credit` |
 | `Reversal` | What a refund does when the points are spent: `AllowNegative` (default) or `UpToBalance` |
@@ -104,6 +105,9 @@ RewardsServiceProvider::new() -> Self                                          /
     .invoices::<M: HasPoints>(rule: &str) -> Self                              // feature `invoices`
 
 Rule::new(name) -> Self  .points(i64)  .per(Money, i64)  .cap(i64, Period)  .name() -> &str   // ✓
+    .in_timezone(impl Into<String>) -> Self                                    // ✓ shipped: a cap's days from midnight there
+Rewards::earn(..) -> PendingEarn  .spend(Money)  .multiplier(f64)  .metadata(json)  .key(key)  // ✓ shipped: .multiplier
+Reward::catalog() -> Builder<Reward>                                          // ✓ the current organization's active rewards
 Tier::new(name, points: i64) -> Self  .multiplier(f64)  .perk(name)                          // ✓ pub name, points, perks
 Period::{Day, Week, Month, Year, Days(u32), Lifetime}                                         // ✓
 
@@ -234,7 +238,7 @@ its own at `resources/views/vendor/rewards/mail/points-expiring.html` and `tier-
 | `ticketing` | `OrderPaid`: the rule on the order's total, for `user_id` (shipped: less the refunds it has by then, which take nothing back when heard) | `ticketing_order:{order_id}` | `RefundIssued`: `.refund(amount)` | `ticketing_refund:{refund_id}` |
 | `invoices` | `InvoicePaid`: the rule on the invoice's total less its credit notes, for a buyer whose `buyer_type` is `M`'s table, in its `organization_id` (shipped: the sketch had the whole total, in the current organization); nothing for one laravel-ticketing made from an order (shipped: added) | `invoice:{id}` | `InvoiceCredited`: `.refund(credit_note total)` | `credit_note:{id}` |
 
-An event whose owner isn't an `M`, or no longer exists, earns nothing.
+An event whose owner isn't an `M`, or no longer exists, earns nothing. Shipped: with `organization`, ticketing orders and their refunds always land outside any organization (`0`), whichever is current when the outbox publishes, since orders carry none.
 
 ### Organizations (feature `organization`)
 

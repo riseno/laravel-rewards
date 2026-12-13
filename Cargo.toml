@@ -11,8 +11,6 @@ homepage = "https://packages.atomesh.io/packages/laravel-rewards"
 keywords = ["laravel", "loyalty", "rewards", "points", "tiers"]
 categories = ["web-programming", "finance"]
 exclude = [".env", "*.sqlite*"]
-# Pass 1: no release until the owner approves one.
-publish = false
 
 [package.metadata.docs.rs]
 # Models need a database driver to build.

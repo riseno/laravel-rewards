@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
 The first version: loyalty points for Laravel Rust 0.3, on SQLite, PostgreSQL and MySQL. The
 [README](README.md) shows each part and [docs/api.md](docs/api.md) lists every item.
