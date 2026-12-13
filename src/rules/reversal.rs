@@ -116,9 +116,6 @@ impl PendingReversal {
             return Err(Error::NotEarned { key: self.earned }.into());
         }
         locked(&self.owner, async |account| {
-            if let Some(entry) = keyed(account, Some(&key), EntryKind::Reversed).await? {
-                return Ok(Some(entry));
-            }
             let earned = LedgerEntry::query()
                 .filter(
                     LedgerEntry::account_id.eq(account.id)
@@ -130,6 +127,16 @@ impl PendingReversal {
                 .ok_or_else(|| Error::NotEarned {
                     key: self.earned.clone(),
                 })?;
+            if let Some(entry) = keyed(account, Some(&key), EntryKind::Reversed).await? {
+                if entry.reverses != Some(earned.id) {
+                    return Err(Error::invalid(format!(
+                        "the key {key:?} took back points {:?} didn't earn: give each reversal a key of its own",
+                        self.earned
+                    ))
+                    .into());
+                }
+                return Ok(Some(entry));
+            }
             sweep(account).await?;
             if earned
                 .expires_at

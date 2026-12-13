@@ -57,7 +57,7 @@ setting out of range fails it the same way.
 | `Rewards::earn(&owner, rule)` | The rule's points, times the tier's multiplier, rounded once, within its cap; `PointsEarned`. `UnknownRule`, `CapReached`, `WrongCurrency` |
 | `PendingEarn`: `.spend(Money)`, `.metadata(json)`, `.key(key)` | Then `.await` for `Option<LedgerEntry>`: `None` when it earns 0 |
 | `Rewards::reverse(&owner, key)` | Takes back what `key` earned: a `Reversed` entry; `PointsReversed`. `NotEarned` for a key nothing earned with |
-| `PendingReversal`: `.refund(Money)`, `.for_(reason)`, `.key(key)` | The refund's share of the spend, else all that's left; its key is `reverse:{key}` unless given. `.await` for `Option<LedgerEntry>`: `None` when nothing is left, and an entry of 0 for a refund too small for a point |
+| `PendingReversal`: `.refund(Money)`, `.for_(reason)`, `.key(key)` | The refund's share of the spend, else all that's left; its key is `reverse:{key}` unless given, and `Invalid` if it took back another key's points. `.await` for `Option<LedgerEntry>`: `None` when nothing is left, and an entry of 0 for a refund too small for a point |
 | `owner.points()` | `i64`: the balance less what has expired, `0` before any |
 | `owner.points_history()` | `db::Builder<LedgerEntry>`, newest first |
 | `owner.points_account()` | `Option<PointsAccount>`, `None` before it earns |

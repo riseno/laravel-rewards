@@ -162,7 +162,8 @@ Rewards::reverse(&user, "order:7").await?;        // takes back the 70 left
 - A refund takes back its share of the spend. Shares add up, so refunds that add up to the spend
   take back everything, however each rounds: one too small for a point writes an entry of 0 that
   the next counts. Without `.refund(..)` it takes back all that's left.
-- Each reversal happens once: for its `.key(..)`, or `reverse:{key}` without one.
+- Each reversal happens once: for its `.key(..)`, or `reverse:{key}` without one. A key that took
+  back another key's points is `Invalid`.
 - Points that expired, or that were taken back already, write nothing and return `None`.
 - Points that were spent already make the balance negative, which is the only way one goes below
   0. With `REWARDS_REVERSAL=up_to_balance` it takes back what the balance has and records the rest

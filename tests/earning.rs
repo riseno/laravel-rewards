@@ -309,6 +309,22 @@ async fn refunds_take_back_their_share_and_add_up_to_every_point() {
                 .await
                 .unwrap_err();
             assert!(unspent.is_invalid());
+
+            // A reversal's key is the reversal's own: one order's refund key doesn't pass for a
+            // refund of another, which would keep all it earned...
+            Rewards::earn(&taylor, "purchase")
+                .spend(usd("10.00"))
+                .key("order:2")
+                .await
+                .unwrap();
+            let before = taylor.points().await.unwrap();
+            let reused = Rewards::reverse(&taylor, "order:2")
+                .refund(usd("10.00"))
+                .key("refund:0")
+                .await
+                .unwrap_err();
+            assert!(reused.is_invalid());
+            assert_eq!(taylor.points().await.unwrap(), before);
         })
         .await;
 }
