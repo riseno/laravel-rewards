@@ -35,7 +35,7 @@ provider, with laravel-currency's `Money`, `Currency` and `Rounding`.
 | `Rule::new(name)` | A rule `Rewards::earn` names; `.name()` reads it |
 | `.points(n)` | `n` points each time |
 | `.per(amount: Money, n)` | `n` points for each whole `amount` of the spend, in its currency only |
-| `.cap(n, Period)` | At most `n` points a period: what's left, then `CapReached` |
+| `.cap(n, Period)` | At most `n` points a period: what's left, then `CapReached`, with when it gives again |
 | `Period` | `Day`, `Week` (from Monday), `Month`, `Year`: calendar periods in UTC; `Days(n)`: the last `n` days; `Lifetime` |
 | `Tier::new(name, points)` | Reached by earning `points` over the tier period; `name`, `points`, `perks` are public |
 | `.multiplier(f64)` | Multiplies what rules give, to a thousandth |
@@ -205,9 +205,9 @@ customer; `code()` is the check's name without `is_`.
 | Variant | Status | `message()` |
 | --- | --- | --- |
 | `NotEnoughPoints { balance, needed }` | 422 | You have 120 points, and this needs 500. |
-| `CapReached { rule }` | 422 | You've earned all the points this gives for now. |
+| `CapReached { rule, resets_at }` | 422 | You've earned all the points this gives until 2026-12-12 00:00 UTC. `resets_at` is the next calendar period's start, or when a `Days(n)` cap's oldest points leave it; `None` for `Lifetime`, which says "You've earned all the points this gives." |
 | `UnknownRule { rule }` | 500 | Rewards aren't set up right yet. |
-| `WrongCurrency { rule, expected, given }` | 422 | This can't earn points in EUR. |
+| `WrongCurrency { rule, expected, given }` | 422 | This earns points in USD, not EUR. |
 | `OutOfStock { reward }` | 409 | Free coffee is out of stock. |
 | `RewardInactive { reward }` | 409 | Free coffee isn't available. |
 | `AlreadyFulfilled { redemption }` | 409 | This reward was handed over already. |

@@ -1,4 +1,5 @@
 use laravel::errors::Status;
+use laravel::time::{Dates, Timestamp};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -38,11 +39,16 @@ pub enum Error {
     NotEnoughPoints { balance: i64, needed: i64 },
 
     /// The rule has given all the points its cap allows in this period. Nothing changed.
+    /// `resets_at` is when it gives again: the next calendar period's start, or as a rolling
+    /// cap's oldest points leave it, and `None` for a lifetime cap.
     #[error(
         "The rule `{rule}` has given all its cap allows this period, so nothing changed: catch error.is_cap_reached(), or raise the cap with Rule::new(\"{rule}\").cap(..)"
     )]
     #[status(422)]
-    CapReached { rule: String },
+    CapReached {
+        rule: String,
+        resets_at: Option<Timestamp>,
+    },
 
     /// No rule has the name given to `Rewards::earn`.
     #[error(
@@ -161,10 +167,19 @@ impl Error {
             Self::NotEnoughPoints { balance, needed } => {
                 format!("You have {balance} points, and this needs {needed}.")
             }
-            Self::CapReached { .. } => {
-                "You've earned all the points this gives for now.".to_owned()
-            }
-            Self::WrongCurrency { given, .. } => format!("This can't earn points in {given}."),
+            Self::CapReached {
+                resets_at: Some(at),
+                ..
+            } => format!(
+                "You've earned all the points this gives until {}.",
+                at.format("%Y-%m-%d %H:%M UTC")
+            ),
+            Self::CapReached {
+                resets_at: None, ..
+            } => "You've earned all the points this gives.".to_owned(),
+            Self::WrongCurrency {
+                expected, given, ..
+            } => format!("This earns points in {expected}, not {given}."),
             Self::OutOfStock { reward } => format!("{reward} is out of stock."),
             Self::RewardInactive { reward } => format!("{reward} isn't available."),
             Self::AlreadyFulfilled { .. } => "This reward was handed over already.".to_owned(),
@@ -314,6 +329,31 @@ mod tests {
             invalid["message"], "That isn't something rewards can do.",
             "the developer's message stays in the log"
         );
+
+        let capped = Error::CapReached {
+            rule: "review".to_owned(),
+            resets_at: Some("2026-12-12T00:00:00Z".parse().unwrap()),
+        };
+        assert_eq!(
+            capped.body(),
+            json!({
+                "message": "You've earned all the points this gives until 2026-12-12 00:00 UTC.",
+                "error": "cap_reached",
+                "rule": "review",
+                "resets_at": "2026-12-12T00:00:00Z",
+            })
+        );
+        let once = Error::CapReached {
+            rule: "signup".to_owned(),
+            resets_at: None,
+        };
+        assert_eq!(once.message(), "You've earned all the points this gives.");
+        let euros = Error::WrongCurrency {
+            rule: "purchase".to_owned(),
+            expected: "USD".to_owned(),
+            given: "EUR".to_owned(),
+        };
+        assert_eq!(euros.message(), "This earns points in USD, not EUR.");
 
         let money = Error::Money(laravel_currency::Error::Overflow).body();
         assert_eq!(money["error"], "money");

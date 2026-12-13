@@ -127,7 +127,8 @@ match Rewards::deduct(&user, 300).for_("donation").await {
   round once, as `REWARDS_ROUNDING` says (`down` unless set); `award` gives exactly what it names.
 - **Caps**: `.cap(50, Period::Day)` gives what's left of the cap, then fails with `CapReached`.
   `Period::Day`, `Week` (from Monday), `Month` and `Year` are calendar periods in UTC,
-  `Period::Days(30)` the 30 days before now, and `Period::Lifetime` all time.
+  `Period::Days(30)` the 30 days before now, and `Period::Lifetime` all time. `CapReached`'s
+  `resets_at` is when the rule gives again.
 - **Keys** make a change once: a second call with the key returns the first entry, so a retried
   job or webhook never pays twice. A key one kind of change used, such as an award, is `Invalid`
   for another, such as a deduction. A rule's key is also what a refund takes back by.

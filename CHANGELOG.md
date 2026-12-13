@@ -9,7 +9,7 @@ The first version: loyalty points for Laravel Rust 0.3, on SQLite, PostgreSQL an
   each for one kind of change, and a cached balance that each change moves under the account's
   lock.
 - Earning rules with `.points(n)`, `.per(amount, n)` and caps per `Period`, rounded by
-  `REWARDS_ROUNDING`.
+  `REWARDS_ROUNDING`; a reached cap says when it gives again.
 - Points that expire oldest first after `REWARDS_EXPIRE_AFTER_DAYS`, with the hourly
   `rewards:expire` writing them off and warning `REWARDS_EXPIRY_WARNING_DAYS` before.
 - `Rewards::reverse` with `.refund(amount)` shares that add up to every point however small each

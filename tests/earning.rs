@@ -17,12 +17,13 @@ use tokio::sync::Mutex;
 static RACES: Mutex<()> = Mutex::const_new(());
 
 /// A review gives 10 points, 25 a day at most; a purchase 1 point a dollar; a referral 10, 50 in
-/// all; and silver multiplies them by 1.25.
+/// all; a visit 5, 10 in any 7 days; and silver multiplies them by 1.25.
 fn program() -> RewardsServiceProvider {
     RewardsServiceProvider::new()
         .rule(Rule::new("review").points(10).cap(25, Period::Day))
         .rule(Rule::new("purchase").per(usd("1.00"), 1))
         .rule(Rule::new("referral").points(10).cap(50, Period::Lifetime))
+        .rule(Rule::new("visit").points(5).cap(10, Period::Days(7)))
         .tier(Tier::new("silver", 1_000).multiplier(1.25))
 }
 
@@ -137,15 +138,31 @@ async fn a_cap_gives_what_it_leaves_then_refuses_until_the_next_period() {
             assert_eq!(
                 error(&capped),
                 Error::CapReached {
-                    rule: "review".to_owned()
+                    rule: "review".to_owned(),
+                    resets_at: Some("2026-12-12T00:00:00Z".parse().unwrap()),
                 }
             );
             assert!(capped.is_cap_reached());
             assert_eq!(taylor.points().await.unwrap(), 25);
 
+            Rewards::earn(&taylor, "visit").await.unwrap();
+
             cluster.travel_to("2026-12-12T00:00:00Z");
             let tomorrow = Rewards::earn(&taylor, "review").await.unwrap().unwrap();
             assert_eq!(tomorrow.points, 10);
+            // A rolling cap gives again as its oldest points leave it.
+            Rewards::earn(&taylor, "visit").await.unwrap();
+            let visits = Rewards::earn(&taylor, "visit").await.unwrap_err();
+            assert_eq!(
+                error(&visits),
+                Error::CapReached {
+                    rule: "visit".to_owned(),
+                    resets_at: Some("2026-12-18T09:30:00Z".parse().unwrap()),
+                }
+            );
+            cluster.travel_to("2026-12-18T10:00:00Z");
+            let visit = Rewards::earn(&taylor, "visit").await.unwrap().unwrap();
+            assert_eq!(visit.points, 5);
         })
         .await;
 }

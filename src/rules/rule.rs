@@ -77,7 +77,7 @@ impl Rule {
     }
 
     /// Give at most `points` in each `period`: earning past it gives what's left, then fails
-    /// with `Error::CapReached`.
+    /// with `Error::CapReached`, whose `resets_at` is when it gives again.
     ///
     /// ```
     /// use laravel_rewards::{Period, Rule};
@@ -138,6 +138,19 @@ impl Period {
             .ok()
             .map(|start| start.timestamp())
     }
+
+    /// When the calendar period that holds `at` ends, or `None` for a rolling window and all
+    /// time.
+    pub(crate) fn end(self, at: Timestamp) -> Option<Timestamp> {
+        let length = match self {
+            Self::Day => 1.day(),
+            Self::Week => 1.week(),
+            Self::Month => 1.month(),
+            Self::Year => 1.year(),
+            Self::Days(_) | Self::Lifetime => return None,
+        };
+        self.start(at).map(|start| start.plus(length))
+    }
 }
 
 #[cfg(test)]
@@ -145,10 +158,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn periods_start_on_the_calendar_in_utc_or_roll() {
+    fn periods_start_and_end_on_the_calendar_in_utc_or_roll() {
         // A Wednesday...
         let at: Timestamp = "2026-07-15T13:45:00Z".parse().unwrap();
         let start = |period: Period| period.start(at).map(|start| start.to_string());
+        let end = |period: Period| period.end(at).map(|end| end.to_string());
         assert_eq!(start(Period::Day).as_deref(), Some("2026-07-15T00:00:00Z"));
         assert_eq!(start(Period::Week).as_deref(), Some("2026-07-13T00:00:00Z"));
         assert_eq!(
@@ -161,5 +175,12 @@ mod tests {
             Some("2026-06-15T13:45:00Z")
         );
         assert_eq!(start(Period::Lifetime), None);
+
+        assert_eq!(end(Period::Day).as_deref(), Some("2026-07-16T00:00:00Z"));
+        assert_eq!(end(Period::Week).as_deref(), Some("2026-07-20T00:00:00Z"));
+        assert_eq!(end(Period::Month).as_deref(), Some("2026-08-01T00:00:00Z"));
+        assert_eq!(end(Period::Year).as_deref(), Some("2027-01-01T00:00:00Z"));
+        assert_eq!(end(Period::Days(30)), None, "it rolls on its oldest entry");
+        assert_eq!(end(Period::Lifetime), None);
     }
 }

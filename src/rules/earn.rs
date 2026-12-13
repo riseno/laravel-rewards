@@ -3,6 +3,7 @@
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
+use laravel::time::{Dates, Timestamp, ToSpan};
 use laravel_currency::{Money, Rounding};
 use serde_json::{Value, json};
 
@@ -10,7 +11,7 @@ use crate::models::ledger::{Posting, earned, keyed, locked};
 use crate::models::owner::Owner;
 use crate::rules::Earns;
 use crate::service_provider::Program;
-use crate::{EntryKind, Error, HasPoints, LedgerEntry, Rewards, RewardsConfig, Rule};
+use crate::{EntryKind, Error, HasPoints, LedgerEntry, Period, Rewards, RewardsConfig, Rule};
 
 impl Rewards {
     /// Give `owner` the points of the rule named `rule`: its points, or its points for each
@@ -141,13 +142,22 @@ impl PendingEarn {
                         & LedgerEntry::kind.eq(EntryKind::Earned)
                         & LedgerEntry::reason.eq(rule.name.as_str()),
                 );
-                if let Some(start) = period.start(laravel::now().timestamp()) {
+                let now = laravel::now().timestamp();
+                if let Some(start) = period.start(now) {
                     counted = counted.filter(LedgerEntry::created_at.ge(start));
                 }
                 let left = cap - counted.sum::<i64>(LedgerEntry::points).await?.unwrap_or(0);
                 if left <= 0 {
+                    let resets_at = match period {
+                        Period::Days(days) => counted
+                            .min::<Timestamp>(LedgerEntry::created_at)
+                            .await?
+                            .map(|oldest| oldest.plus(i64::from(days).days())),
+                        _ => period.end(now),
+                    };
                     return Err(Error::CapReached {
                         rule: rule.name.clone(),
+                        resets_at,
                     }
                     .into());
                 }
