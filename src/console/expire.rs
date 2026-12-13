@@ -54,7 +54,8 @@ impl Expire {
             warned = each(expiring, async |account| warn(account, until).await).await?;
         }
         console.info(format!(
-            "Wrote off expired points on {swept} accounts, and warned {warned} of points expiring soon."
+            "Wrote off expired points on {}, and warned {warned} of points expiring soon.",
+            super::accounts(swept)
         ));
         Ok(())
     }

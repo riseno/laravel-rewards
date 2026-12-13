@@ -33,7 +33,10 @@ impl TiersCommand {
             .await?;
             checked += 1;
         }
-        console.success(format!("Checked the tiers of {checked} accounts."));
+        console.success(format!(
+            "Checked the tiers of {}.",
+            super::accounts(checked)
+        ));
         Ok(())
     }
 }
