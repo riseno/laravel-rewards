@@ -46,8 +46,7 @@ impl Tier {
     /// ```
     #[must_use]
     pub fn multiplier(mut self, multiplier: f64) -> Self {
-        // ponytail: an `as` cast saturates, and boot refuses what isn't above zero.
-        self.permille = (multiplier * 1_000.0).round() as i64;
+        self.permille = permille(multiplier);
         self
     }
 
@@ -62,4 +61,10 @@ impl Tier {
         self.perks.push(perk.into());
         self
     }
+}
+
+/// `multiplier` in thousandths, which boot or the earn refuses unless it's above 0.
+pub(crate) fn permille(multiplier: f64) -> i64 {
+    // ponytail: an `as` cast saturates, and NaN is 0.
+    (multiplier * 1_000.0).round() as i64
 }

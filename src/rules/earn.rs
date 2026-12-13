@@ -1,4 +1,5 @@
-//! `Rewards::earn(&user, "review")`: a rule's points, times the tier's multiplier, up to its cap.
+//! `Rewards::earn(&user, "review")`: a rule's points, times the tier's multiplier and the earn's
+//! own, up to its cap.
 
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
@@ -15,11 +16,11 @@ use crate::{EntryKind, Error, HasPoints, LedgerEntry, Period, Rewards, RewardsCo
 
 impl Rewards {
     /// Give `owner` the points of the rule named `rule`: its points, or its points for each
-    /// whole amount of the [`spend`](PendingEarn::spend), times their tier's multiplier, rounded
-    /// once with `REWARDS_ROUNDING`, and no more than its cap leaves. The entry's reason is the
-    /// rule's name. It fails with [`Error::UnknownRule`] for a rule the provider doesn't have,
-    /// and with [`Error::CapReached`] when the cap leaves none; a spend that earns 0 points
-    /// writes nothing.
+    /// whole amount of the [`spend`](PendingEarn::spend), times their tier's multiplier and the
+    /// earn's own [`multiplier`](PendingEarn::multiplier), rounded once with `REWARDS_ROUNDING`,
+    /// and no more than its cap leaves. The entry's reason is the rule's name. It fails with
+    /// [`Error::UnknownRule`] for a rule the provider doesn't have, and with
+    /// [`Error::CapReached`] when the cap leaves none; a spend that earns 0 points writes nothing.
     ///
     /// ```no_run
     /// use laravel_rewards::prelude::*;
@@ -37,6 +38,7 @@ impl Rewards {
             owner: Owner::of(owner),
             rule: rule.into(),
             spend: None,
+            permille: 1_000,
             metadata: json!({}),
             key: None,
         }
@@ -63,6 +65,8 @@ pub struct PendingEarn {
     owner: Owner,
     rule: String,
     spend: Option<Money>,
+    /// The earn's own multiplier in thousandths.
+    permille: i64,
     metadata: Value,
     key: Option<String>,
 }
@@ -79,6 +83,27 @@ impl PendingEarn {
     /// ```
     pub fn spend(mut self, spend: Money) -> Self {
         self.spend = Some(spend);
+        self
+    }
+
+    /// Multiply the points by `multiplier`, to a thousandth, for a bonus such as double points on
+    /// Mondays. It stacks with the tier's: `2.0` gives 20 for a rule's 10, and 30 in a tier of
+    /// `1.5`, rounded once. The points count against the rule's cap, which gives what it leaves
+    /// and then refuses, as it does any earn. A retry with the [`key`](Self::key) returns the
+    /// first entry, whatever its multiplier, and a refund takes back the points the entry gave.
+    ///
+    /// ```no_run
+    /// # use laravel_rewards::prelude::*;
+    /// # async fn example(user: impl HasPoints, monday: bool) -> laravel::Result<()> {
+    /// Rewards::earn(&user, "purchase")
+    ///     .spend(Money::of("42.50", "USD")?)
+    ///     .multiplier(if monday { 2.0 } else { 1.0 })
+    ///     .key("order:7")
+    ///     .await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn multiplier(mut self, multiplier: f64) -> Self {
+        self.permille = crate::tiers::permille(multiplier);
         self
     }
 
@@ -116,6 +141,12 @@ impl PendingEarn {
     }
 
     async fn post(self) -> laravel::Result<Option<LedgerEntry>> {
+        if self.permille <= 0 {
+            return Err(Error::invalid(
+                "the multiplier is 0 or less, to a thousandth: give .multiplier(..) a number above 0, such as 2.0 for double points",
+            )
+            .into());
+        }
         let program = laravel::resolve::<Program>().await?;
         locked(&self.owner, async |account| {
             if let Some(entry) = keyed(account, self.key.as_deref(), EntryKind::Earned).await? {
@@ -130,12 +161,10 @@ impl PendingEarn {
             let permille = crate::tiers::tier(account, &program)
                 .await?
                 .map_or(1_000, |tier| tier.permille);
-            let base = base(rule, self.spend)?;
-            let mut points = round_points(
-                i128::from(base) * i128::from(permille),
-                1_000,
-                RewardsConfig::current().rounding,
-            )?;
+            let numerator = i128::from(base(rule, self.spend)?)
+                .checked_mul(i128::from(permille) * i128::from(self.permille))
+                .ok_or_else(|| Error::invalid("the points are more than a balance can hold"))?;
+            let mut points = round_points(numerator, 1_000_000, RewardsConfig::current().rounding)?;
             if let Some((cap, period)) = rule.cap {
                 let zone = rule.zone()?;
                 let mut counted = LedgerEntry::query().filter(
@@ -190,7 +219,7 @@ impl IntoFuture for PendingEarn {
     }
 }
 
-/// The points `rule` gives for `spend`, before the tier's multiplier.
+/// The points `rule` gives for `spend`, before the multipliers.
 fn base(rule: &Rule, spend: Option<Money>) -> Result<i64, Error> {
     let (amount, points) = match rule.earns {
         Earns::Fixed(points) => return Ok(points),

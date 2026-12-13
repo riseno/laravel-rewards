@@ -115,6 +115,7 @@ Rewards::earn(&user, "purchase")
     .metadata(serde_json::json!({ "order": 7 }))
     .key("order:7")
     .await?;
+Rewards::earn(&user, "review").multiplier(2.0).await?;               // 20 on double-points day
 
 match Rewards::deduct(&user, 300).for_("donation").await {
     Ok(entry) => println!("{} points left", entry.balance),
@@ -127,18 +128,22 @@ match Rewards::deduct(&user, 300).for_("donation").await {
 - **Rules** have a name: `.points(n)` gives `n` each time, `.per(amount, n)` gives `n` for each
   whole `amount` of the spend, in its currency only. Rules multiply by the tier's multiplier and
   round once, as `REWARDS_ROUNDING` says (`down` unless set); `award` gives exactly what it names.
-- **Caps**: `.cap(50, Period::Day)` gives what's left of the cap, then fails with `CapReached`.
-  `Period::Day`, `Week` (from Monday), `Month` and `Year` are calendar periods from midnight in
-  UTC, or in the shop's zone with `.in_timezone("America/New_York")`, where a day is 23 or 25
-  hours when the clocks change. `Period::Days(30)` is the 30 days before now and
-  `Period::Lifetime` all time, in any zone. `CapReached`'s `resets_at` is when the rule gives
-  again, and its `timezone` the zone the cap counts in.
+- **Multipliers**: `.multiplier(2.0)` on an earn, for a bonus such as double points on Mondays,
+  stacks with the tier's: 10 points in a tier of `1.5` are 30. A multiplier of 0 or less is
+  `Invalid`.
+- **Caps**: `.cap(50, Period::Day)` gives what's left of the cap, multiplied points too, then
+  fails with `CapReached`. `Period::Day`, `Week` (from Monday), `Month` and `Year` are calendar
+  periods from midnight in UTC, or in the shop's zone with `.in_timezone("America/New_York")`,
+  where a day is 23 or 25 hours when the clocks change. `Period::Days(30)` is the 30 days before
+  now and `Period::Lifetime` all time, in any zone. `CapReached`'s `resets_at` is when the rule
+  gives again, and its `timezone` the zone the cap counts in.
 - **Adjustments**: `award(n)` puts points up and `deduct(n)` takes them down, each `.for_(reason)`.
   A deduction is a `Spent` entry and fires `PointsSpent`, as any spend does, so an admin's
   correction is told apart by its reason.
-- **Keys** make a change once: a second call with the key returns the first entry, so a retried
-  job or webhook never pays twice. A key one kind of change used, such as an award, is `Invalid`
-  for another, such as a deduction. A rule's key is also what a refund takes back by.
+- **Keys** make a change once: a second call with the key returns the first entry, whatever its
+  multiplier, so a retried job or webhook never pays twice. A key one kind of change used, such
+  as an award, is `Invalid` for another, such as a deduction. A rule's key is also what a refund
+  takes back by.
 - **The balance**: `user.points()` is what they can spend now, less what has expired.
   `user.points_history()` is a query on their ledger, newest first, for `.limit(..)`,
   `.paginate(..)` and filters; `user.points_account()` holds the cached balance and tier. The

@@ -1,9 +1,9 @@
-//! Earning: rules, caps and the tier's multiplier, refunds that take points back, and expiry, on
+//! Earning: rules, caps and multipliers, refunds that take points back, and expiry, on
 //! one server and on many at once.
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::{Cluster, User, application, cluster_of, cluster_with, error, user};
 use laravel::event;
@@ -213,6 +213,97 @@ async fn a_cap_in_a_time_zone_rolls_over_at_its_midnight_on_a_day_of_23_hours() 
             cluster.travel_to("2027-03-15T04:00:00Z");
             Rewards::earn(&taylor, "coffee").await.unwrap().unwrap();
             assert_eq!(taylor.points().await.unwrap(), 30);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_multiplier_stacks_with_the_tiers_rounds_once_and_counts_against_the_cap() {
+    let cluster = one().await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            // Doubled reviews: 20, then the 5 the cap of 25 leaves, then none...
+            let mut points = Vec::new();
+            for _ in 0..2 {
+                let entry = Rewards::earn(&taylor, "review").multiplier(2.0).await;
+                points.push(entry.unwrap().unwrap().points);
+            }
+            assert_eq!(points, [20, 5]);
+            let capped = Rewards::earn(&taylor, "review")
+                .multiplier(2.0)
+                .await
+                .unwrap_err();
+            assert!(capped.is_cap_reached());
+
+            // Silver's 1.25 × 1.2 × 10 is 15 rounded once, where rounding twice would give 14...
+            let account = taylor.points_account().await.unwrap().unwrap();
+            PointsAccount::query()
+                .filter(PointsAccount::id.eq(account.id))
+                .update()
+                .tier(Some("silver".to_owned()))
+                .await
+                .unwrap();
+            let purchase = Rewards::earn(&taylor, "purchase")
+                .spend(usd("10.00"))
+                .multiplier(1.2)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(purchase.points, 15);
+            assert_eq!(taylor.points().await.unwrap(), 40);
+
+            // A multiplier of 0 or less, to a thousandth, is refused, and makes no account...
+            let riley = user("Riley").await;
+            for multiplier in [0.0, -2.0, 0.0004, f64::NAN] {
+                let refused = Rewards::earn(&riley, "review")
+                    .multiplier(multiplier)
+                    .await
+                    .unwrap_err();
+                assert!(refused.is_invalid(), "{multiplier}");
+                assert!(error(&refused).to_string().contains(".multiplier(..)"));
+            }
+            assert!(riley.points_account().await.unwrap().is_none());
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_multiplied_earn_keys_once_and_a_refund_takes_back_what_it_gave() {
+    let cluster = one().await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            let earned = Rewards::earn(&taylor, "purchase")
+                .spend(usd("10.00"))
+                .multiplier(2.0)
+                .key("order:1")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(earned.points, 20);
+            // A retry with another multiplier returns the first entry...
+            let again = Rewards::earn(&taylor, "purchase")
+                .spend(usd("10.00"))
+                .multiplier(3.0)
+                .key("order:1")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!((again.id, again.points), (earned.id, 20));
+            assert_eq!(taylor.points().await.unwrap(), 20);
+
+            // Half the spend refunded takes back half the doubled points, and the rest the rest.
+            let half = Rewards::reverse(&taylor, "order:1")
+                .refund(usd("5.00"))
+                .key("refund:1")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(half.points, -10);
+            let rest = Rewards::reverse(&taylor, "order:1").await.unwrap().unwrap();
+            assert_eq!(rest.points, -10);
+            assert_eq!(taylor.points().await.unwrap(), 0);
         })
         .await;
 }
@@ -609,6 +700,57 @@ async fn ten_servers_at_once_earn_no_more_than_the_cap_and_each_key_once() {
         .on(3, async || {
             assert_eq!(ledger(&taylor).await.len(), 8);
             assert_eq!(taylor.points().await.unwrap(), 50 + 3 * 5);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ten_servers_at_once_multiply_within_the_cap_and_earn_a_key_once() {
+    let _turn = RACES.lock().await;
+    let cluster = shop(10, "2026-12-11T09:30:00Z").await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    // 20 doubled reviews, which a cap of 25 a day has room for one and a bit of, and one order
+    // sent 10 times, doubled or tripled...
+    let results = cluster
+        .race(30, |i| {
+            let taylor = taylor.clone();
+            Box::pin(async move {
+                let result = if i % 3 == 0 {
+                    Rewards::earn(&taylor, "purchase")
+                        .spend(usd("10.00"))
+                        .multiplier(if i % 2 == 0 { 2.0 } else { 3.0 })
+                        .key("order:1")
+                        .await
+                } else {
+                    Rewards::earn(&taylor, "review").multiplier(2.0).await
+                };
+                (i, result)
+            })
+        })
+        .await;
+
+    let mut reviews = Vec::new();
+    let mut orders = BTreeSet::new();
+    for (i, result) in results {
+        match result {
+            Ok(Some(entry)) if i % 3 == 0 => {
+                orders.insert((entry.id, entry.points));
+            }
+            Ok(Some(entry)) => reviews.push(entry.points),
+            Err(capped) if i % 3 != 0 => assert!(capped.is_cap_reached(), "{capped}"),
+            other => panic!("request {i}: {other:?}"),
+        }
+    }
+    reviews.sort_unstable();
+    assert_eq!(reviews, [5, 20]);
+    let [(_, order)] = orders.into_iter().collect::<Vec<_>>()[..] else {
+        panic!("a key wrote twice");
+    };
+    assert!(order == 20 || order == 30, "{order}");
+    cluster
+        .on(3, async || {
+            assert_eq!(ledger(&taylor).await.len(), 3);
+            assert_eq!(taylor.points().await.unwrap(), 25 + order);
         })
         .await;
 }

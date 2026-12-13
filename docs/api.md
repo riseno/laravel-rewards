@@ -56,8 +56,8 @@ setting out of range fails it the same way.
 | `Rewards::award(&owner, n)` | An `Earned` entry of exactly `n`, expiring after `REWARDS_EXPIRE_AFTER_DAYS`; `PointsEarned` |
 | `Rewards::deduct(&owner, n)` | A `Spent` entry of `-n`; `PointsSpent`; `NotEnoughPoints` when they can spend fewer. An admin's correction down is a deduction too, told apart by its reason |
 | `PendingPoints`: `.for_(reason)`, `.metadata(json)`, `.key(key)` | Then `.await` for the `LedgerEntry` |
-| `Rewards::earn(&owner, rule)` | The rule's points, times the tier's multiplier, rounded once, within its cap; `PointsEarned`. `UnknownRule`, `CapReached`, `WrongCurrency` |
-| `PendingEarn`: `.spend(Money)`, `.metadata(json)`, `.key(key)` | Then `.await` for `Option<LedgerEntry>`: `None` when it earns 0 |
+| `Rewards::earn(&owner, rule)` | The rule's points, times the tier's multiplier and the earn's, rounded once, within its cap; `PointsEarned`. `UnknownRule`, `CapReached`, `WrongCurrency` |
+| `PendingEarn`: `.spend(Money)`, `.multiplier(f64)`, `.metadata(json)`, `.key(key)` | Then `.await` for `Option<LedgerEntry>`: `None` when it earns 0. `.multiplier(2.0)` doubles the points, to a thousandth, on top of the tier's; the cap clamps the multiplied points as any, a key's retry returns the first entry whatever its multiplier, and a multiplier of 0 or less is `Invalid` |
 | `Rewards::reverse(&owner, key)` | Takes back what `key` earned: a `Reversed` entry; `PointsReversed`. `NotEarned` for a key nothing earned with |
 | `PendingReversal`: `.refund(Money)`, `.for_(reason)`, `.key(key)` | The refund's share of the spend, else all that's left; its key is `reverse:{key}` unless given, and `Invalid` if it took back another key's points. `.await` for `Option<LedgerEntry>`: `None` when nothing is left, and an entry of 0 for a refund too small for a point |
 | `owner.points()` | `i64`: the balance less what has expired, `0` before any |
