@@ -1,0 +1,271 @@
+//! The integrations: laravel-ticketing's paid orders and laravel-invoices' paid invoices earn
+//! once, however often they're heard and on whichever server, and their refunds and credit notes
+//! take back their share once.
+
+#![cfg(all(feature = "ticketing", feature = "invoices"))]
+
+mod common;
+
+use common::{Cluster, User, application, cluster_with, user};
+use laravel::event;
+use laravel_invoices::{
+    HasInvoices, IntoBuyer, Invoice, InvoiceCredited, InvoicePaid, InvoicesServiceProvider, Line,
+    Party,
+};
+use laravel_rewards::prelude::*;
+use laravel_ticketing::{OrderPaid, RefundIssued};
+use serde_json::json;
+use tokio::sync::Mutex;
+
+/// Ten servers hold up to 40 connections and PostgreSQL allows 100 clients, so the races take
+/// turns.
+static RACES: Mutex<()> = Mutex::const_new(());
+
+impl HasInvoices for User {}
+
+fn usd(amount: &str) -> Money {
+    Money::of(amount, "USD").unwrap()
+}
+
+/// `n` servers that give 1 point a dollar of each paid order and invoice, and sell as Studio
+/// Nord.
+async fn shop(n: usize) -> Cluster {
+    let cluster = cluster_with(n, |url, _| {
+        application(url)
+            .with_envs([
+                ("INVOICES_SELLER_NAME", "Studio Nord GmbH"),
+                ("INVOICES_SELLER_ADDRESS", "Lindenstraße 12"),
+                ("INVOICES_SELLER_POSTCODE", "10115"),
+                ("INVOICES_SELLER_CITY", "Berlin"),
+                ("INVOICES_SELLER_COUNTRY", "DE"),
+                ("INVOICES_SELLER_TAX_ID", "DE123456789"),
+                ("INVOICES_SELLER_EMAIL", "billing@studio-nord.example"),
+            ])
+            .with_providers(|providers| {
+                providers.add(InvoicesServiceProvider::new());
+                providers.add(
+                    RewardsServiceProvider::new()
+                        .rule(Rule::new("purchase").per(usd("1.00"), 1))
+                        .ticketing::<User>("purchase")
+                        .invoices::<User>("purchase"),
+                );
+            })
+    })
+    .await;
+    cluster.travel_to("2026-12-11T09:30:00Z");
+    cluster
+}
+
+/// The `OrderPaid` laravel-ticketing's outbox delivers for order `order` of `total`, by `user`.
+fn order_paid(order: i64, user: Option<u64>, total: &str) -> OrderPaid {
+    serde_json::from_value(json!({
+        "id": format!("evt-order-{order}"),
+        "order_id": order,
+        "user_id": user,
+        "subtotal": usd(total),
+        "discount": usd("0.00"),
+        "tax": usd("0.00"),
+        "fees": usd("0.00"),
+        "total": usd(total),
+        "late": false,
+    }))
+    .unwrap()
+}
+
+/// The `RefundIssued` laravel-ticketing's outbox delivers for refund `refund` of `amount` of
+/// order `order`, by `user`.
+fn refund_issued(refund: i64, order: i64, user: Option<u64>, amount: &str) -> RefundIssued {
+    serde_json::from_value(json!({
+        "id": format!("evt-refund-{refund}"),
+        "refund_id": refund,
+        "order_id": order,
+        "user_id": user,
+        "amount": usd(amount),
+        "tax": usd("0.00"),
+        "fees": usd("0.00"),
+        "ticket_ids": [],
+        "reason": "requested_by_customer",
+    }))
+    .unwrap()
+}
+
+/// An invoice to `buyer` for three tickets at $40, issued.
+async fn tickets(buyer: impl IntoBuyer) -> Invoice {
+    Invoice::make()
+        .buyer(buyer)
+        .line(Line::new("Ticket", usd("40.00")).quantity(3))
+        .issue()
+        .await
+        .unwrap()
+}
+
+/// Each of `owner`'s entries as its points and its key, such as `25 ticketing_order:1`, sorted.
+async fn moved(owner: &User) -> Vec<String> {
+    let mut moved: Vec<String> = owner
+        .points_history()
+        .get()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|entry| format!("{} {}", entry.points, entry.idempotency_key.unwrap()))
+        .collect();
+    moved.sort();
+    moved
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ten_servers_hearing_each_order_and_refund_again_earn_and_take_back_once() {
+    let _turn = RACES.lock().await;
+    let cluster = shop(10).await;
+    let taylor = cluster.on(0, async || user("Taylor").await).await;
+    let id = taylor.id;
+    // Two orders of $25, each heard ten times, as the outbox delivers at least once...
+    let earned = cluster
+        .race(20, |i| {
+            let order = (1 + i % 2) as i64;
+            Box::pin(async move { event::dispatch(order_paid(order, Some(id), "25.00")).await })
+        })
+        .await;
+    // ...then four refunds of $5 of the first, each heard five times.
+    let taken = cluster
+        .race(20, |i| {
+            let refund = (i % 4) as i64;
+            Box::pin(
+                async move { event::dispatch(refund_issued(refund, 1, Some(id), "5.00")).await },
+            )
+        })
+        .await;
+    for result in earned.into_iter().chain(taken) {
+        result.unwrap();
+    }
+    cluster
+        .on(3, async || {
+            assert_eq!(
+                moved(&taylor).await,
+                [
+                    "-5 ticketing_refund:0",
+                    "-5 ticketing_refund:1",
+                    "-5 ticketing_refund:2",
+                    "-5 ticketing_refund:3",
+                    "25 ticketing_order:1",
+                    "25 ticketing_order:2",
+                ]
+            );
+            assert_eq!(taylor.points().await.unwrap(), 30);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ten_servers_hearing_each_invoice_and_credit_note_again_earn_and_take_back_once() {
+    let _turn = RACES.lock().await;
+    let cluster = shop(10).await;
+    // An invoice paid and one of its three tickets credited, with the events caught to be heard
+    // again on every server...
+    let (taylor, paid, credited) = cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            let events = event::fake();
+            let invoice = tickets(&taylor).await.mark_paid().await.unwrap();
+            let line = &invoice.lines().get().await.unwrap()[0];
+            invoice.credit().quantity(line, 1).await.unwrap();
+            let paid = InvoicePaid::clone(&events.dispatched::<InvoicePaid>()[0]);
+            let credited = InvoiceCredited::clone(&events.dispatched::<InvoiceCredited>()[0]);
+            (taylor, paid, credited)
+        })
+        .await;
+    let earned = cluster
+        .race(10, |_| {
+            let paid = paid.clone();
+            Box::pin(async move { event::dispatch(paid).await })
+        })
+        .await;
+    let taken = cluster
+        .race(10, |_| {
+            let credited = credited.clone();
+            Box::pin(async move { event::dispatch(credited).await })
+        })
+        .await;
+    for result in earned.into_iter().chain(taken) {
+        result.unwrap();
+    }
+    cluster
+        .on(3, async || {
+            assert_eq!(
+                moved(&taylor).await,
+                [
+                    format!("-40 credit_note:{}", credited.credit_note.id),
+                    format!("120 invoice:{}", paid.invoice.id),
+                ]
+            );
+            // A credit note is marked paid once its money has gone back, which earns nothing...
+            credited.credit_note.mark_paid().await.unwrap();
+            assert_eq!(taylor.points().await.unwrap(), 80);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invoice_of_a_ticketing_order_earns_and_takes_back_with_the_order_once() {
+    let cluster = shop(1).await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            let events = event::fake();
+            let invoice = tickets(&taylor).await.mark_paid().await.unwrap();
+            let line = &invoice.lines().get().await.unwrap()[0];
+            invoice.credit().quantity(line, 1).await.unwrap();
+            let mut paid = InvoicePaid::clone(&events.dispatched::<InvoicePaid>()[0]);
+            let mut credited = InvoiceCredited::clone(&events.dispatched::<InvoiceCredited>()[0]);
+            drop(events);
+            // As laravel-invoices' `Invoice::for_order` and `credit_refund` make them, of order 7
+            // and its refund 9...
+            for invoice in [&mut paid.invoice, &mut credited.invoice] {
+                invoice.source_type = Some("ticketing_orders".into());
+                invoice.source_id = Some(7);
+            }
+            credited.credit_note.source_type = Some("ticketing_refunds".into());
+            credited.credit_note.source_id = Some(9);
+            event::dispatch(paid).await.unwrap();
+            event::dispatch(order_paid(7, Some(taylor.id), "120.00"))
+                .await
+                .unwrap();
+            event::dispatch(credited).await.unwrap();
+            event::dispatch(refund_issued(9, 7, Some(taylor.id), "40.00"))
+                .await
+                .unwrap();
+            assert_eq!(
+                moved(&taylor).await,
+                ["-40 ticketing_refund:9", "120 ticketing_order:7"]
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_or_invoice_that_isnt_an_existing_users_earns_nothing() {
+    let cluster = shop(1).await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            let gone = user("Gone").await;
+            let gone_id = gone.id;
+            gone.delete().await.unwrap();
+            // A guest's order, an order of a user since deleted, a refund of an order that
+            // earned nothing, and an invoice to a company...
+            event::dispatch(order_paid(1, None, "25.00")).await.unwrap();
+            event::dispatch(order_paid(2, Some(gone_id), "25.00"))
+                .await
+                .unwrap();
+            event::dispatch(refund_issued(1, 3, Some(taylor.id), "5.00"))
+                .await
+                .unwrap();
+            tickets(Party::new("Acme SARL"))
+                .await
+                .mark_paid()
+                .await
+                .unwrap();
+            assert_eq!(LedgerEntry::query().count().await.unwrap(), 0);
+        })
+        .await;
+}
