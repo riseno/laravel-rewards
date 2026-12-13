@@ -121,7 +121,6 @@ pub(crate) struct Program {
     pub(crate) rules: BTreeMap<String, Rule>,
     /// Lowest first.
     pub(crate) tiers: Vec<Tier>,
-    #[allow(dead_code, reason = "step 3 (tiers) reads it")]
     pub(crate) tier_period: Period,
 }
 
