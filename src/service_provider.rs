@@ -39,6 +39,7 @@ pub struct RewardsServiceProvider {
     tiers: Vec<Tier>,
     tier_period: Option<Period>,
     pub(crate) hooks: Vec<Hook>,
+    pub(crate) fulfilments: crate::redemption::Fulfilments,
 }
 
 impl fmt::Debug for RewardsServiceProvider {
@@ -193,6 +194,7 @@ impl ServiceProvider for RewardsServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.migrations().add(migrations());
         app.instance(self.program());
+        app.instance(self.fulfilments.clone());
         // A refusal tells a JSON client what it is and why, in plain words, and leaves the
         // developer's message, which names the calls to make, to the log...
         app.errors().render(|refusal: &Error, request, status| {

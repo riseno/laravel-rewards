@@ -36,12 +36,12 @@ impl Owner {
 }
 
 #[cfg(feature = "organization")]
-fn current_organization() -> i64 {
+pub(crate) fn current_organization() -> i64 {
     laravel_organization::Organization::current().map_or(0, |organization| organization.id)
 }
 
 #[cfg(not(feature = "organization"))]
-fn current_organization() -> i64 {
+pub(crate) fn current_organization() -> i64 {
     0
 }
 
