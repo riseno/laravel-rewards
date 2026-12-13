@@ -1,5 +1,6 @@
 //! Which tier an account stands in: up at once, down after the grace, or at once for a reversal.
 
+use laravel::time::tz::TimeZone;
 use laravel::time::{Dates, Timestamp, ToSpan};
 
 use crate::rules::reversal::forgiven;
@@ -66,7 +67,8 @@ async fn standing(
         LedgerEntry::account_id.eq(account.id)
             & LedgerEntry::kind.is_in([EntryKind::Earned, EntryKind::Reversed]),
     );
-    if let Some(start) = program.tier_period.start(now) {
+    // Tier periods count on UTC's calendar...
+    if let Some(start) = program.tier_period.start(now, &TimeZone::UTC) {
         entries = entries.filter(LedgerEntry::created_at.ge(start));
     }
     // What a reversal forgave was taken back too...
@@ -126,7 +128,10 @@ async fn fell_short(
     now: Timestamp,
 ) -> laravel::Result<Option<Timestamp>> {
     // The last window to earn it ends after the account reached its tier...
-    let Some(from) = account.tier_since.and_then(|since| period.start(since)) else {
+    let Some(from) = account
+        .tier_since
+        .and_then(|since| period.start(since, &TimeZone::UTC))
+    else {
         return Ok(None);
     };
     let entries: Vec<(Timestamp, i64)> = LedgerEntry::query()
@@ -147,7 +152,7 @@ async fn fell_short(
     }
     let before = |at: Timestamp| totals[entries.partition_point(|(made, _)| *made < at)];
     Ok(entries.iter().rev().find_map(|(at, _)| {
-        let (start, end) = period.last_window(*at)?;
+        let (start, end) = period.last_window(*at, &TimeZone::UTC)?;
         (end <= now && before(end) - before(start) >= points).then_some(end)
     }))
 }

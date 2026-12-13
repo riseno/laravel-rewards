@@ -17,10 +17,17 @@ use tokio::sync::Mutex;
 static RACES: Mutex<()> = Mutex::const_new(());
 
 /// A review gives 10 points, 25 a day at most; a purchase 1 point a dollar; a referral 10, 50 in
-/// all; a visit 5, 10 in any 7 days; and silver multiplies them by 1.25.
+/// all; a visit 5, 10 in any 7 days; a coffee 10, 10 a day in New York; and silver multiplies
+/// them by 1.25.
 fn program() -> RewardsServiceProvider {
     RewardsServiceProvider::new()
         .rule(Rule::new("review").points(10).cap(25, Period::Day))
+        .rule(
+            Rule::new("coffee")
+                .points(10)
+                .cap(10, Period::Day)
+                .in_timezone("America/New_York"),
+        )
         .rule(Rule::new("purchase").per(usd("1.00"), 1))
         .rule(Rule::new("referral").points(10).cap(50, Period::Lifetime))
         .rule(Rule::new("visit").points(5).cap(10, Period::Days(7)))
@@ -140,6 +147,7 @@ async fn a_cap_gives_what_it_leaves_then_refuses_until_the_next_period() {
                 Error::CapReached {
                     rule: "review".to_owned(),
                     resets_at: Some("2026-12-12T00:00:00Z".parse().unwrap()),
+                    timezone: "UTC".to_owned(),
                 }
             );
             assert!(capped.is_cap_reached());
@@ -158,11 +166,53 @@ async fn a_cap_gives_what_it_leaves_then_refuses_until_the_next_period() {
                 Error::CapReached {
                     rule: "visit".to_owned(),
                     resets_at: Some("2026-12-18T09:30:00Z".parse().unwrap()),
+                    timezone: "UTC".to_owned(),
                 }
             );
             cluster.travel_to("2026-12-18T10:00:00Z");
             let visit = Rewards::earn(&taylor, "visit").await.unwrap().unwrap();
             assert_eq!(visit.points, 5);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cap_in_a_time_zone_rolls_over_at_its_midnight_on_a_day_of_23_hours() {
+    // 11:30 pm on Saturday 13 March 2027 in New York, the 14th in UTC; the clocks go forward at
+    // 2 am...
+    let cluster = shop(1, "2027-03-14T04:30:00Z").await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            Rewards::earn(&taylor, "coffee").await.unwrap();
+            let capped = Rewards::earn(&taylor, "coffee").await.unwrap_err();
+            let midnight = |at: &str| Error::CapReached {
+                rule: "coffee".to_owned(),
+                resets_at: Some(at.parse().unwrap()),
+                timezone: "America/New_York".to_owned(),
+            };
+            assert_eq!(error(&capped), midnight("2027-03-14T05:00:00Z"));
+            assert_eq!(
+                error(&capped).message(),
+                "You've earned all the points this gives until 2027-03-14 00:00 America/New_York."
+            );
+
+            // Midnight in New York, still the 14th in UTC, is a new day...
+            cluster.travel_to("2027-03-14T05:00:00Z");
+            Rewards::earn(&taylor, "coffee").await.unwrap().unwrap();
+            let capped = Rewards::earn(&taylor, "coffee").await.unwrap_err();
+            assert_eq!(error(&capped), midnight("2027-03-15T04:00:00Z"));
+            // ...of 23 hours.
+            cluster.travel_to("2027-03-15T03:59:59Z");
+            assert!(
+                Rewards::earn(&taylor, "coffee")
+                    .await
+                    .unwrap_err()
+                    .is_cap_reached()
+            );
+            cluster.travel_to("2027-03-15T04:00:00Z");
+            Rewards::earn(&taylor, "coffee").await.unwrap().unwrap();
+            assert_eq!(taylor.points().await.unwrap(), 30);
         })
         .await;
 }

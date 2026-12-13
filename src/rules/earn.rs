@@ -137,13 +137,14 @@ impl PendingEarn {
                 RewardsConfig::current().rounding,
             )?;
             if let Some((cap, period)) = rule.cap {
+                let zone = rule.zone()?;
                 let mut counted = LedgerEntry::query().filter(
                     LedgerEntry::account_id.eq(account.id)
                         & LedgerEntry::kind.eq(EntryKind::Earned)
                         & LedgerEntry::reason.eq(rule.name.as_str()),
                 );
                 let now = laravel::now().timestamp();
-                if let Some(start) = period.start(now) {
+                if let Some(start) = period.start(now, &zone) {
                     counted = counted.filter(LedgerEntry::created_at.ge(start));
                 }
                 let left = cap - counted.sum::<i64>(LedgerEntry::points).await?.unwrap_or(0);
@@ -153,11 +154,12 @@ impl PendingEarn {
                             .min::<Timestamp>(LedgerEntry::created_at)
                             .await?
                             .map(|oldest| oldest.plus(i64::from(days).days())),
-                        _ => period.end(now),
+                        _ => period.end(now, &zone),
                     };
                     return Err(Error::CapReached {
                         rule: rule.name.clone(),
                         resets_at,
+                        timezone: zone.iana_name().unwrap_or(&rule.timezone).to_owned(),
                     }
                     .into());
                 }

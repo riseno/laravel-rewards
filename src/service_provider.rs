@@ -159,6 +159,7 @@ impl Program {
                     format!("is capped at {cap} points: give .cap() a number above 0, or no cap"),
                 ));
             }
+            rule.zone()?;
         }
         let (mut names, mut points) = (BTreeSet::new(), BTreeSet::new());
         for tier in &self.tiers {
@@ -255,6 +256,15 @@ mod tests {
             (
                 RewardsServiceProvider::new().rule(Rule::new("day").points(5).cap(0, Period::Day)),
                 "capped at 0",
+            ),
+            (
+                RewardsServiceProvider::new().rule(
+                    Rule::new("day")
+                        .points(5)
+                        .cap(5, Period::Day)
+                        .in_timezone("America/NewYork"),
+                ),
+                "an IANA name such as",
             ),
             (
                 ok.clone().tier(Tier::new("gold", 9_000)),

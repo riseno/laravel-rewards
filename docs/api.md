@@ -36,14 +36,16 @@ provider, with laravel-currency's `Money`, `Currency` and `Rounding`.
 | `.points(n)` | `n` points each time |
 | `.per(amount: Money, n)` | `n` points for each whole `amount` of the spend, in its currency only |
 | `.cap(n, Period)` | At most `n` points a period: what's left, then `CapReached`, with when it gives again |
-| `Period` | `Day`, `Week` (from Monday), `Month`, `Year`: calendar periods in UTC; `Days(n)`: the last `n` days; `Lifetime` |
+| `.in_timezone(name)` | Counts the cap's `Day`, `Week`, `Month` and `Year` from midnight in the IANA zone `name`, such as `"America/New_York"`, instead of UTC, clock changes included; `Days(n)` and `Lifetime` count the same in any zone |
+| `Period` | `Day`, `Week` (from Monday), `Month`, `Year`: calendar periods from midnight in UTC, or a cap's `.in_timezone(..)`, and a tier period's always in UTC; `Days(n)`: the last `n` days; `Lifetime` |
 | `Tier::new(name, points)` | Reached by earning `points` over the tier period; `name`, `points`, `perks` are public |
 | `.multiplier(f64)` | Multiplies what rules give, to a thousandth |
 | `.perk(name)` | A perk, which `has_perk(name)` checks; a tier has only its own, not those below it |
 | `trait HasPoints: Model` | `impl HasPoints for User {}` on a model whose key is a `u64` or `i64` (`OwnerKey`, sealed) |
 
 Boot fails with an `Error::Config` naming the `Rule::new(..)` or `Tier::new(..)` to fix: a rule
-that gives 0 points or fewer, per an amount of 0 or less, or with a cap of 0 or less; two tiers
+that gives 0 points or fewer, per an amount of 0 or less, with a cap of 0 or less, or in a time
+zone the time zone database doesn't have; two tiers
 of one name or one number of points, a tier below 0 points, or a multiplier of 0 or less. A
 setting out of range fails it the same way.
 
@@ -212,7 +214,7 @@ customer; `code()` is the check's name without `is_`.
 | Variant | Status | `message()` |
 | --- | --- | --- |
 | `NotEnoughPoints { balance, needed }` | 422 | You have 120 points, and this needs 500. |
-| `CapReached { rule, resets_at }` | 422 | You've earned all the points this gives until 2026-12-12 00:00 UTC. `resets_at` is the next calendar period's start, or when a `Days(n)` cap's oldest points leave it; `None` for `Lifetime`, which says "You've earned all the points this gives." |
+| `CapReached { rule, resets_at, timezone }` | 422 | You've earned all the points this gives until 2026-12-12 00:00 UTC. `resets_at` is the next calendar period's start, midnight in the rule's `timezone` (`UTC` unless `.in_timezone(..)` sets it), which the message shows the time in, or when a `Days(n)` cap's oldest points leave it; `None` for `Lifetime`, which says "You've earned all the points this gives." |
 | `UnknownRule { rule }` | 500 | Rewards aren't set up right yet. |
 | `WrongCurrency { rule, expected, given }` | 422 | This earns points in USD, not EUR. |
 | `OutOfStock { reward }` | 409 | Free coffee is out of stock. |

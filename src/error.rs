@@ -1,4 +1,5 @@
 use laravel::errors::Status;
+use laravel::time::tz::TimeZone;
 use laravel::time::{Dates, Timestamp};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -39,8 +40,9 @@ pub enum Error {
     NotEnoughPoints { balance: i64, needed: i64 },
 
     /// The rule has given all the points its cap allows in this period. Nothing changed.
-    /// `resets_at` is when it gives again: the next calendar period's start, or as a rolling
-    /// cap's oldest points leave it, and `None` for a lifetime cap.
+    /// `resets_at` is when it gives again: the next calendar period's start, midnight in the
+    /// rule's `timezone` (`UTC` unless `Rule::in_timezone` sets it), or as a rolling cap's oldest
+    /// points leave it, and `None` for a lifetime cap.
     #[error(
         "The rule `{rule}` has given all its cap allows this period, so nothing changed: catch error.is_cap_reached(), or raise the cap with Rule::new(\"{rule}\").cap(..)"
     )]
@@ -48,6 +50,7 @@ pub enum Error {
     CapReached {
         rule: String,
         resets_at: Option<Timestamp>,
+        timezone: String,
     },
 
     /// No rule has the name given to `Rewards::earn`.
@@ -169,10 +172,12 @@ impl Error {
             }
             Self::CapReached {
                 resets_at: Some(at),
+                timezone,
                 ..
             } => format!(
                 "You've earned all the points this gives until {}.",
-                at.format("%Y-%m-%d %H:%M UTC")
+                at.to_zoned_datetime(TimeZone::get(timezone).unwrap_or(TimeZone::UTC))
+                    .format("%Y-%m-%d %H:%M %Q")
             ),
             Self::CapReached {
                 resets_at: None, ..
@@ -333,6 +338,7 @@ mod tests {
         let capped = Error::CapReached {
             rule: "review".to_owned(),
             resets_at: Some("2026-12-12T00:00:00Z".parse().unwrap()),
+            timezone: "UTC".to_owned(),
         };
         assert_eq!(
             capped.body(),
@@ -341,11 +347,22 @@ mod tests {
                 "error": "cap_reached",
                 "rule": "review",
                 "resets_at": "2026-12-12T00:00:00Z",
+                "timezone": "UTC",
             })
+        );
+        let local = Error::CapReached {
+            rule: "coffee".to_owned(),
+            resets_at: Some("2026-12-12T05:00:00Z".parse().unwrap()),
+            timezone: "America/New_York".to_owned(),
+        };
+        assert_eq!(
+            local.message(),
+            "You've earned all the points this gives until 2026-12-12 00:00 America/New_York."
         );
         let once = Error::CapReached {
             rule: "signup".to_owned(),
             resets_at: None,
+            timezone: "UTC".to_owned(),
         };
         assert_eq!(once.message(), "You've earned all the points this gives.");
         let euros = Error::WrongCurrency {

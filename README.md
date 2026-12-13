@@ -104,6 +104,7 @@ schedule the package registers itself:
 providers.add(
     RewardsServiceProvider::new()
         .rule(Rule::new("review").points(10).cap(50, Period::Day))   // 10 a review, 50 a day
+        .rule(Rule::new("coffee").points(10).cap(10, Period::Day).in_timezone("America/New_York")) // New York's day
         .rule(Rule::new("purchase").per(Money::of("1.00", "USD").expect("a dollar"), 1)), // a point a dollar
 );
 
@@ -127,9 +128,11 @@ match Rewards::deduct(&user, 300).for_("donation").await {
   whole `amount` of the spend, in its currency only. Rules multiply by the tier's multiplier and
   round once, as `REWARDS_ROUNDING` says (`down` unless set); `award` gives exactly what it names.
 - **Caps**: `.cap(50, Period::Day)` gives what's left of the cap, then fails with `CapReached`.
-  `Period::Day`, `Week` (from Monday), `Month` and `Year` are calendar periods in UTC,
-  `Period::Days(30)` the 30 days before now, and `Period::Lifetime` all time. `CapReached`'s
-  `resets_at` is when the rule gives again.
+  `Period::Day`, `Week` (from Monday), `Month` and `Year` are calendar periods from midnight in
+  UTC, or in the shop's zone with `.in_timezone("America/New_York")`, where a day is 23 or 25
+  hours when the clocks change. `Period::Days(30)` is the 30 days before now and
+  `Period::Lifetime` all time, in any zone. `CapReached`'s `resets_at` is when the rule gives
+  again, and its `timezone` the zone the cap counts in.
 - **Adjustments**: `award(n)` puts points up and `deduct(n)` takes them down, each `.for_(reason)`.
   A deduction is a `Spent` entry and fires `PointsSpent`, as any spend does, so an admin's
   correction is told apart by its reason.
