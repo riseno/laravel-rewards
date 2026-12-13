@@ -218,8 +218,9 @@ let shipping = if user.has_perk("free_shipping").await? { 0 } else { 499 };
 - A tier is reached by the points **earned** over the tier period (365 days unless set):
   spending doesn't lower it, and refunds do.
 - It goes up as soon as the points are earned. It goes down only once
-  `REWARDS_TIER_GRACE_DAYS` have passed without qualifying (30), as a refund or `rewards:tiers`
-  finds; a tier taken out of the program is left at once.
+  `REWARDS_TIER_GRACE_DAYS` have passed without qualifying (30): `tier()`, perks and the
+  multiplier read it as down from then, and a refund or `rewards:tiers` records it; a tier taken
+  out of the program is left at once.
 - The multiplier applies to rules, to a thousandth: gold's 1.5 makes a 42-point purchase 63.
 - Each move dispatches `TierChanged`. Boot refuses a program that names a tier twice, gives two
   tiers the same points, or multiplies by 0, with a message naming the `Tier::new(..)` to fix.
@@ -295,8 +296,11 @@ let points = acme.execute(|| user.points()).await?;
 ```
 
 - Outside any organization, points go to organization 0, as without the feature.
+- `Rewards::fulfil`, `release` and `use_coupon` find only the current organization's redemptions
+  and coupons: another organization's is `ModelNotFound` or `UnknownCoupon`.
 - A queued job runs in no organization unless its `middleware()` is laravel-organization's
-  `InOrganization`, which runs it in the organization that dispatched it.
+  `InOrganization`, which runs it in the organization that dispatched it: a job that fulfils a
+  held redemption needs it.
 - Rules and tiers are the same for every organization: the provider's.
 
 ## Orders and invoices
