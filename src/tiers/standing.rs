@@ -1,10 +1,76 @@
-//! Which tier an account stands in. Step 3 (tiers) fills this in; the ledger calls it already.
+//! Which tier an account stands in: up at once, down after the grace.
 
-use crate::PointsAccount;
+use laravel::time::{Dates, ToSpan};
+
+use crate::service_provider::Program;
+use crate::{EntryKind, LedgerEntry, PointsAccount, RewardsConfig, TierChanged};
 
 /// Move the locked `account` to the tier its points earn, keeping a higher one through its
 /// grace, and dispatch `TierChanged` when it moves. The ledger runs it after every award.
 pub(crate) async fn evaluate(account: &mut PointsAccount) -> laravel::Result<()> {
-    let _ = account;
+    let program = laravel::resolve::<Program>().await?;
+    if program.tiers.is_empty() && account.tier.is_none() {
+        return Ok(());
+    }
+    let now = laravel::now().timestamp();
+    let mut entries = LedgerEntry::query().filter(
+        LedgerEntry::account_id.eq(account.id)
+            & LedgerEntry::kind.is_in([EntryKind::Earned, EntryKind::Reversed]),
+    );
+    if let Some(start) = program.tier_period.start(now) {
+        entries = entries.filter(LedgerEntry::created_at.ge(start));
+    }
+    let earned = entries.sum::<i64>("points").await?.unwrap_or(0);
+
+    let target = program
+        .tiers
+        .iter()
+        .rev()
+        .find(|tier| tier.points <= earned);
+    let current = account.tier.as_deref().and_then(|name| program.tier(name));
+    let mut to = target.map(|tier| tier.name.clone());
+    // Down from a tier the program still has: kept until the grace ends. A tier it no longer
+    // has is left at once...
+    let down =
+        current.is_some_and(|current| target.is_none_or(|target| target.points < current.points));
+    let grace = match account.tier_grace_until {
+        _ if !down => None,
+        None => {
+            let days = RewardsConfig::current().tier_grace_days;
+            (days > 0).then(|| now.plus(days.days()))
+        }
+        Some(until) => (until > now).then_some(until),
+    };
+    if grace.is_some() {
+        to.clone_from(&account.tier);
+    }
+    let since = if to == account.tier {
+        account.tier_since
+    } else {
+        to.as_ref().map(|_| now)
+    };
+    if (&to, since, grace) == (&account.tier, account.tier_since, account.tier_grace_until) {
+        return Ok(());
+    }
+
+    PointsAccount::query()
+        .filter(PointsAccount::id.eq(account.id))
+        .update()
+        .tier(to.clone())
+        .tier_since(since)
+        .tier_grace_until(grace)
+        .await?;
+    let from = std::mem::replace(&mut account.tier, to.clone());
+    account.tier_since = since;
+    account.tier_grace_until = grace;
+    if from != to {
+        TierChanged {
+            account: account.clone(),
+            from,
+            to,
+        }
+        .dispatch()
+        .await?;
+    }
     Ok(())
 }
