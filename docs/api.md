@@ -61,15 +61,16 @@ setting out of range fails it the same way.
 | `owner.points()` | `i64`: the balance less what has expired, `0` before any |
 | `owner.points_history()` | `db::Builder<LedgerEntry>`, newest first |
 | `owner.points_account()` | `Option<PointsAccount>`, `None` before it earns |
-| `owner.tier()` | `Option<Tier>`, kept through its grace |
+| `owner.tier()` | `Option<Tier>`, kept through its grace, not until `rewards:tiers` drops it |
 | `owner.has_perk(perk)` | `bool` |
 | `account.owner::<M>()` | `Option<M>`: `None` for another model's account, or a deleted owner |
 
 A key is unique to the account: a second call with one writes nothing and returns the first
-call's entry, or redemption, and a key another kind of change used is `Invalid`. Spending (`deduct`, `redeem`) writes off what has expired first,
-and takes the oldest points first. A reversal of points already spent takes the balance below 0,
-or with `Reversal::UpToBalance` takes what it can and writes `{"forgiven": n}` in the entry's
-metadata. A refund of a `.points(n)` rule's entry, which had no spend, is `Error::Invalid`.
+call's entry, or redemption, and a key another kind of change used is `Invalid`. Spending
+(`deduct`, `redeem`) writes off what has expired first, and takes the oldest points first. A
+reversal of points already spent takes the balance below 0, or with `Reversal::UpToBalance`
+takes what it can and writes `{"forgiven": n}` in the entry's metadata, which tiers count as
+taken back. A refund of a `.points(n)` rule's entry, which had no spend, is `Error::Invalid`.
 
 ## Rewards and redemption
 

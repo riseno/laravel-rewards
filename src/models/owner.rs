@@ -162,16 +162,11 @@ pub trait HasPoints: Model<Key: OwnerKey> {
     fn tier(&self) -> impl Future<Output = laravel::Result<Option<Tier>>> + Send {
         let owner = Owner::of(self);
         async move {
-            let Some(name) = owner
-                .account()
-                .first()
-                .await?
-                .and_then(|account| account.tier)
-            else {
+            let Some(account) = owner.account().first().await? else {
                 return Ok(None);
             };
             let program = laravel::resolve::<Program>().await?;
-            Ok(program.tier(&name).cloned())
+            Ok(crate::tiers::tier(&account, &program).await?.cloned())
         }
     }
 

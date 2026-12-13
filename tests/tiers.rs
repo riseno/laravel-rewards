@@ -8,15 +8,21 @@ use laravel::testing::MakesConsoleRequests;
 use laravel_rewards::TierChanged;
 use laravel_rewards::prelude::*;
 
-/// `n` servers with silver at 1,000 points and gold at 5,000, a grace of `grace` days, and the
-/// clock at the start of 2026.
+/// `n` servers with a grace of `grace` days.
 async fn servers(n: usize, grace: &str) -> Cluster {
+    servers_with(n, &[("REWARDS_TIER_GRACE_DAYS", grace)]).await
+}
+
+/// `n` servers with silver at 1,000 points and gold at 5,000, a 100-point `review`, `envs`, and
+/// the clock at the start of 2026.
+async fn servers_with(n: usize, envs: &[(&str, &str)]) -> Cluster {
     let cluster = cluster_with(n, |url, _| {
         application(url)
-            .with_env("REWARDS_TIER_GRACE_DAYS", grace)
+            .with_envs(envs.iter().copied())
             .with_providers(|providers| {
                 providers.add(
                     RewardsServiceProvider::new()
+                        .rule(Rule::new("review").points(100))
                         .tier(Tier::new("gold", 5_000).perk("free_shipping"))
                         .tier(Tier::new("silver", 1_000).multiplier(1.25)),
                 );
@@ -254,4 +260,53 @@ async fn a_tier_the_program_no_longer_has_is_left_at_once() {
         (Some("silver"), None)
     );
     assert_eq!(changes(&events), [(tier("platinum"), tier("silver"))]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grace_thats_over_gives_nothing_before_rewards_tiers_runs() {
+    let cluster = servers(1, "30").await;
+    let taylor = cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            Rewards::award(&taylor, 1_200).await.unwrap();
+            taylor
+        })
+        .await;
+    cluster.travel_to("2027-01-06T09:00:00Z");
+    tiers_everywhere(&cluster).await;
+
+    // A day past the grace, with no `rewards:tiers` since...
+    cluster.travel_to("2027-02-06T09:00:00Z");
+    cluster
+        .on(0, async || {
+            assert_eq!(taylor.tier().await.unwrap(), None);
+            let review = Rewards::earn(&taylor, "review").await.unwrap().unwrap();
+            assert_eq!(review.points, 100);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refund_of_spent_points_takes_back_the_tier_they_earned() {
+    let cluster = servers_with(
+        1,
+        &[
+            ("REWARDS_TIER_GRACE_DAYS", "0"),
+            ("REWARDS_REVERSAL", "up_to_balance"),
+        ],
+    )
+    .await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            Rewards::award(&taylor, 1_200).key("order:1").await.unwrap();
+            Rewards::deduct(&taylor, 1_200).await.unwrap();
+            assert_eq!(taylor.tier().await.unwrap().unwrap().name, "silver");
+
+            // Nothing left to take back, so the refund forgives the 1,200...
+            Rewards::reverse(&taylor, "order:1").await.unwrap();
+            assert_eq!(taylor.points().await.unwrap(), 0);
+            assert_eq!(taylor.tier().await.unwrap(), None);
+        })
+        .await;
 }

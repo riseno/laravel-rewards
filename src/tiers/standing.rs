@@ -1,9 +1,10 @@
 //! Which tier an account stands in: up at once, down after the grace.
 
-use laravel::time::{Dates, ToSpan};
+use laravel::time::{Dates, Timestamp, ToSpan};
 
+use crate::rules::reversal::forgiven;
 use crate::service_provider::Program;
-use crate::{EntryKind, LedgerEntry, PointsAccount, RewardsConfig, TierChanged};
+use crate::{EntryKind, LedgerEntry, PointsAccount, RewardsConfig, Tier, TierChanged};
 
 /// Move the locked `account` to the tier its points earn, keeping a higher one through its
 /// grace, and dispatch `TierChanged` when it moves. The ledger runs it after every award.
@@ -12,6 +13,52 @@ pub(crate) async fn evaluate(account: &mut PointsAccount) -> laravel::Result<()>
     if program.tiers.is_empty() && account.tier.is_none() {
         return Ok(());
     }
+    let (to, since, grace) = standing(account, &program).await?;
+    if (&to, since, grace) == (&account.tier, account.tier_since, account.tier_grace_until) {
+        return Ok(());
+    }
+
+    PointsAccount::query()
+        .filter(PointsAccount::id.eq(account.id))
+        .update()
+        .tier(to.clone())
+        .tier_since(since)
+        .tier_grace_until(grace)
+        .await?;
+    let from = std::mem::replace(&mut account.tier, to.clone());
+    account.tier_since = since;
+    account.tier_grace_until = grace;
+    if from != to {
+        TierChanged {
+            account: account.clone(),
+            from,
+            to,
+        }
+        .dispatch()
+        .await?;
+    }
+    Ok(())
+}
+
+/// The tier `account` stands in now, as [`evaluate`] would leave it: the account's own may be
+/// one whose grace is over, until `rewards:tiers` drops it.
+pub(crate) async fn tier<'a>(
+    account: &PointsAccount,
+    program: &'a Program,
+) -> laravel::Result<Option<&'a Tier>> {
+    if account.tier.is_none() {
+        return Ok(None);
+    }
+    let (to, ..) = standing(account, program).await?;
+    Ok(to.and_then(|name| program.tier(&name)))
+}
+
+/// Where `account`'s points put it now: its tier's name, since when, and until when a grace
+/// keeps it.
+async fn standing(
+    account: &PointsAccount,
+    program: &Program,
+) -> laravel::Result<(Option<String>, Option<Timestamp>, Option<Timestamp>)> {
     let now = laravel::now().timestamp();
     let mut entries = LedgerEntry::query().filter(
         LedgerEntry::account_id.eq(account.id)
@@ -20,7 +67,16 @@ pub(crate) async fn evaluate(account: &mut PointsAccount) -> laravel::Result<()>
     if let Some(start) = program.tier_period.start(now) {
         entries = entries.filter(LedgerEntry::created_at.ge(start));
     }
-    let earned = entries.sum::<i64>("points").await?.unwrap_or(0);
+    // What a reversal forgave was taken back too...
+    let forgave: i64 = entries
+        .clone()
+        .filter(LedgerEntry::kind.eq(EntryKind::Reversed))
+        .get()
+        .await?
+        .iter()
+        .map(forgiven)
+        .sum();
+    let earned = entries.sum::<i64>("points").await?.unwrap_or(0) - forgave;
 
     let target = program
         .tiers
@@ -49,28 +105,5 @@ pub(crate) async fn evaluate(account: &mut PointsAccount) -> laravel::Result<()>
     } else {
         to.as_ref().map(|_| now)
     };
-    if (&to, since, grace) == (&account.tier, account.tier_since, account.tier_grace_until) {
-        return Ok(());
-    }
-
-    PointsAccount::query()
-        .filter(PointsAccount::id.eq(account.id))
-        .update()
-        .tier(to.clone())
-        .tier_since(since)
-        .tier_grace_until(grace)
-        .await?;
-    let from = std::mem::replace(&mut account.tier, to.clone());
-    account.tier_since = since;
-    account.tier_grace_until = grace;
-    if from != to {
-        TierChanged {
-            account: account.clone(),
-            from,
-            to,
-        }
-        .dispatch()
-        .await?;
-    }
-    Ok(())
+    Ok((to, since, grace))
 }

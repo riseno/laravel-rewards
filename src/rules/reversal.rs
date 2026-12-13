@@ -245,7 +245,7 @@ fn share(
 }
 
 /// The points `entry`, a reversal, forgave rather than took back.
-fn forgiven(entry: &LedgerEntry) -> i64 {
+pub(crate) fn forgiven(entry: &LedgerEntry) -> i64 {
     entry
         .metadata
         .get("forgiven")

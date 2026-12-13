@@ -119,10 +119,8 @@ impl PendingEarn {
                 .ok_or_else(|| Error::UnknownRule {
                     rule: self.rule.clone(),
                 })?;
-            let permille = account
-                .tier
-                .as_deref()
-                .and_then(|tier| program.tier(tier))
+            let permille = crate::tiers::tier(account, &program)
+                .await?
                 .map_or(1_000, |tier| tier.permille);
             let base = base(rule, self.spend)?;
             let mut points = round_points(
