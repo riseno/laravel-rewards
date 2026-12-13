@@ -123,7 +123,6 @@ pub enum Period {
 
 impl Period {
     /// When the period that holds `at` starts, or `None` for all time.
-    #[allow(dead_code, reason = "steps 2 (earning) and 3 (tiers) call it")]
     pub(crate) fn start(self, at: Timestamp) -> Option<Timestamp> {
         let day = at.to_zoned_datetime(TimeZone::UTC).date();
         let first = match self {
