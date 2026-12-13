@@ -160,8 +160,9 @@ once.
 An invoice whose source is a `ticketing_orders` row uses `ticketing_order:{source_id}`, and a
 credit note from a `ticketing_refunds` row `ticketing_refund:{source_id}`, so an order earns
 once with both features. An order without a user, or an owner that no longer exists, earns
-nothing. The package's refusals are logged at `warn` and the listener succeeds; any other error
-fails it, so the outbox delivers the event again.
+nothing. The package's refusals are logged (`CapReached` and `NotEarned` at `debug`, the rest at
+`warn`) and the listener succeeds; any other error fails it, so the outbox delivers the event
+again.
 
 ## Organizations
 
