@@ -24,11 +24,8 @@ pub use models::{
 // Each later step's `pub` items reach the crate root through these, so none edits this file.
 #[allow(unused_imports, reason = "step 5 (integration) fills it")]
 pub use notifications::*;
-#[allow(unused_imports, reason = "step 4 (redemption) fills it")]
 pub use redemption::*;
-#[allow(unused_imports, reason = "step 2 (earning) fills it")]
 pub use rules::earn::*;
-#[allow(unused_imports, reason = "step 2 (earning) fills it")]
 pub use rules::reversal::*;
 pub use rules::{Period, Reversal, RewardsConfig, Rule};
 pub use service_provider::RewardsServiceProvider;
@@ -38,8 +35,9 @@ pub use tiers::Tier;
 /// `Currency` and `Rounding` beside the package's own.
 pub mod prelude {
     pub use crate::{
-        EntryKind, Error, HasPoints, LedgerEntry, Period, PointsAccount, Redemption, Reversal,
-        Reward, Rewards, RewardsError, RewardsServiceProvider, Rule, Tier,
+        Coupon, Credit, EntryKind, Error, Fulfilment, Fulfils, HasPoints, LedgerEntry, Period,
+        PointsAccount, Redemption, RedemptionStatus, Reversal, Reward, Rewards, RewardsError,
+        RewardsServiceProvider, Rule, Tier,
     };
     pub use laravel_currency::{Currency, Money, Rounding};
 }
