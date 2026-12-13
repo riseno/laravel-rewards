@@ -1,0 +1,9 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>Your points expire soon</h1>
+    <p>{{ points }} of your points expire on {{ expires_on }}. Spend them before then to keep them.</p>
+
+    {{ mail.button("Spend your points", app_url) }}
+{% endblock %}

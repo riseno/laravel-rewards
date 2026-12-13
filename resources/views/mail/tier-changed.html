@@ -1,0 +1,14 @@
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    {% if to %}
+        <h1>You're {{ to }} now</h1>
+        <p>Your rewards tier is now {{ to }}{% if from %}, from {{ from }}{% endif %}.</p>
+    {% else %}
+        <h1>Your rewards tier has changed</h1>
+        <p>You're no longer {{ from }}. Earn more points to reach a tier again.</p>
+    {% endif %}
+
+    {{ mail.button("See your rewards", app_url) }}
+{% endblock %}

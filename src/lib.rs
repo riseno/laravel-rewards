@@ -22,7 +22,6 @@ pub use models::{
     RedemptionStatus, Reward, Rewards,
 };
 // Each later step's `pub` items reach the crate root through these, so none edits this file.
-#[allow(unused_imports, reason = "step 5 (integration) fills it")]
 pub use notifications::*;
 pub use redemption::*;
 pub use rules::earn::*;
