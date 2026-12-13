@@ -1,0 +1,43 @@
+[package]
+name = "laravel-rewards"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Loyalty points for Laravel Rust: an append-only ledger that stays exact across servers, earning rules, FIFO expiry, refunds that take points back, tiers with perks, and a rewards catalog that never oversells."
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/riseno/laravel-rewards"
+homepage = "https://packages.atomesh.io/packages/laravel-rewards"
+keywords = ["laravel", "loyalty", "rewards", "points", "tiers"]
+categories = ["web-programming", "finance"]
+exclude = [".env", "*.sqlite*"]
+# Pass 1: no release until the owner approves one.
+publish = false
+
+[package.metadata.docs.rs]
+# Models need a database driver to build.
+features = ["organization", "ticketing", "invoices", "laravel/database-sqlite"]
+
+[features]
+default = []
+# Each laravel-organization `Organization` runs a program of its own: its own accounts.
+organization = ["dep:laravel-organization"]
+# Points for laravel-ticketing's paid orders, taken back by their refunds.
+ticketing = ["dep:laravel-ticketing"]
+# Points for laravel-invoices' paid invoices, taken back by their credit notes.
+invoices = ["dep:laravel-invoices"]
+
+[dependencies]
+laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false, features = ["database"] }
+laravel-currency = "0.1"
+laravel-invoices = { version = "0.1", default-features = false, optional = true }
+laravel-organization = { version = "0.2", optional = true }
+laravel-ticketing = { version = "0.2", default-features = false, optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+
+[dev-dependencies]
+laravel = { package = "laravel-rust", version = "=0.3.0", default-features = false, features = ["database-sqlite", "minijinja"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
