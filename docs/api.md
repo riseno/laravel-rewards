@@ -89,10 +89,11 @@ metadata. A refund of a `.points(n)` rule's entry, which had no spend, is `Error
 | `Credit` | The fulfilment `credit`: done at once, for a `RewardRedeemed` listener to credit `reward.value()` |
 
 `redeem` runs in one locked transaction: the keyed check, the active reward of the owner's
-organization, the fulfilment's name (`Config` for one the provider doesn't have), the stock
-(`stock > 0` in the update itself, so the last one goes once), a held `Redemption`, and a
-`Redeemed` entry. The fulfilment runs after it commits; `Done` and `Code` fulfil it and dispatch
-`RewardRedeemed`, `Later` returns it held, and an error releases it and returns the error.
+organization (`Invalid` for a cost below 0, set on the model), the fulfilment's name (`Config`
+for one the provider doesn't have), the stock (`stock > 0` in the update itself, so the last one
+goes once), a held `Redemption`, and a `Redeemed` entry. The fulfilment runs after it commits;
+`Done` and `Code` fulfil it and dispatch `RewardRedeemed`, `Later` returns it held, and an error
+releases it and returns the error.
 
 ## Models
 
@@ -167,10 +168,11 @@ again.
 ## Organizations
 
 With the `organization` feature, every call reads `laravel_organization::Organization::current()`:
-accounts and the catalog are per organization (`organization_id`), and `use_coupon` finds only
-the current organization's coupons. Outside one it's `0`, as without the feature.
-`organization.execute(|| ..)` runs a call in another. A queued job runs in one only with
-laravel-organization's `InOrganization` middleware.
+accounts and the catalog are per organization (`organization_id`), and `use_coupon`, `fulfil` and
+`release` find only the current organization's coupons and redemptions (`ModelNotFound` for
+another's). Outside one it's `0`, as without the feature. `organization.execute(|| ..)` runs a
+call in another. A queued job runs in one only with laravel-organization's `InOrganization`
+middleware.
 
 ## Testing your app
 
@@ -246,8 +248,9 @@ Builds go on the T9 drive: `export CARGO_TARGET_DIR=/Volumes/T9/tmp/laravel-rewa
 TMPDIR=/Volumes/T9/tmp`, `-j2`.
 
 - SQLite: `cargo test --all-features` (unit, `tests/ledger.rs`, `earning.rs`, `tiers.rs`,
-  `redemption.rs`, `integrations.rs`, `notifications.rs`, `testing.rs`, `distributed.rs`, and the
-  doctests, README's included). `cargo test` runs them without the optional features.
+  `redemption.rs`, `integrations.rs`, `organizations.rs`, `notifications.rs`, `testing.rs`,
+  `distributed.rs`, and the doctests, README's included). `cargo test` runs them without the
+  optional features.
 - PostgreSQL: `docker run -d --rm --name lrw-pg -e POSTGRES_PASSWORD=password -e POSTGRES_DB=rewards -p 55826:5432 postgres:16-alpine`,
   then `TEST_DATABASE_URL=postgres://postgres:password@127.0.0.1:55826/rewards cargo test --all-features --features laravel/database-postgres --lib --tests`.
 - MySQL: `docker run -d --rm --name lrw-mysql -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATABASE=rewards -p 33610:3306 mysql:8.4`,

@@ -205,6 +205,57 @@ async fn a_key_redeems_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_returns_only_a_redemption_the_owner_made_with_it() {
+    let cluster = one().await;
+    cluster
+        .on(0, async || {
+            let (taylor, abigail) = (member(1_000).await, member(1_000).await);
+            let coffee = Reward::make("Free coffee", 300).await.unwrap();
+            let hers = Rewards::redeem(&abigail, &coffee).await.unwrap();
+
+            // Points whose metadata, from a request, names her redemption...
+            Rewards::award(&taylor, 1)
+                .metadata(serde_json::json!({ "redemption": hers.id }))
+                .key("survey")
+                .await
+                .unwrap();
+            let refused = Rewards::redeem(&taylor, &coffee)
+                .key("survey")
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error(&refused), Error::Invalid { .. }),
+                "{refused}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reward_whose_cost_was_made_negative_cant_be_redeemed() {
+    let cluster = one().await;
+    cluster
+        .on(0, async || {
+            let taylor = member(100).await;
+            let coffee = Reward::make("Free coffee", 300).await.unwrap();
+            Reward::query()
+                .filter(Reward::id.eq(coffee.id))
+                .update()
+                .cost(-500)
+                .await
+                .unwrap();
+            let refused = Rewards::redeem(&taylor, &coffee).await.unwrap_err();
+            assert!(
+                matches!(error(&refused), Error::Invalid { .. }),
+                "{refused}"
+            );
+            assert_eq!(taylor.points().await.unwrap(), 100);
+            assert_eq!(Redemption::query().count().await.unwrap(), 0);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_later_fulfilment_holds_the_points_until_its_fulfilled_or_released() {
     let cluster = one().await;
     cluster

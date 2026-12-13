@@ -37,7 +37,7 @@ impl Rewards {
 
     /// Mark `redemption`, which its fulfilment left held, handed over, and dispatch
     /// [`RewardRedeemed`]. It fails with [`Error::AlreadyFulfilled`] or
-    /// [`Error::AlreadyReleased`] when it isn't held.
+    /// [`Error::AlreadyReleased`] when it isn't held, and isn't found from another organization.
     ///
     /// ```no_run
     /// # async fn example(redemption: laravel_rewards::Redemption) -> laravel::Result<()> {
@@ -45,11 +45,10 @@ impl Rewards {
     /// # Ok(()) }
     /// ```
     pub async fn fulfil(redemption: &Redemption) -> laravel::Result<Redemption> {
+        let account = account_of(redemption).await?;
         let fulfilled = hand_over(redemption, None).await?;
         RewardRedeemed {
-            account: PointsAccount::query()
-                .find_or_fail(fulfilled.account_id)
-                .await?,
+            account,
             reward: Reward::query().find_or_fail(fulfilled.reward_id).await?,
             redemption: fulfilled.clone(),
         }
@@ -61,7 +60,7 @@ impl Rewards {
     /// Give `redemption`'s points back, as a [`Released`](EntryKind::Released) entry that
     /// expires after `REWARDS_EXPIRE_AFTER_DAYS`, and its stock, when its reward can't be handed
     /// over. It fails with [`Error::AlreadyFulfilled`] or [`Error::AlreadyReleased`] when it isn't
-    /// held.
+    /// held, and isn't found from another organization.
     ///
     /// ```no_run
     /// # async fn example(redemption: laravel_rewards::Redemption) -> laravel::Result<()> {
@@ -69,9 +68,7 @@ impl Rewards {
     /// # Ok(()) }
     /// ```
     pub async fn release(redemption: &Redemption) -> laravel::Result<Redemption> {
-        let account = PointsAccount::query()
-            .find_or_fail(redemption.account_id)
-            .await?;
+        let account = account_of(redemption).await?;
         let owner = Owner {
             kind: account.owner_type,
             id: account.owner_id,
@@ -198,6 +195,14 @@ impl PendingRedemption {
                 .await?
                 .filter(|reward| reward.active)
                 .ok_or_else(inactive)?;
+            // A cost changed on the model, past `save`'s check, would give points...
+            if reward.cost < 0 {
+                return Err(Error::invalid(format!(
+                    "{} points can't be what {} costs: give 0 or more",
+                    reward.cost, reward.name
+                ))
+                .into());
+            }
             let fulfils = fulfilments.named(&reward.fulfilment)?;
             if reward.stock.is_some() {
                 let taken = Reward::query()
@@ -260,6 +265,21 @@ impl IntoFuture for PendingRedemption {
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.redeem())
     }
+}
+
+/// The account `redemption` spent, as the database has it, when it's in the current
+/// organization's program: another organization's redemption isn't found.
+async fn account_of(redemption: &Redemption) -> laravel::Result<PointsAccount> {
+    let spent = Redemption::query()
+        .filter(Redemption::id.eq(redemption.id))
+        .select_column(Redemption::account_id);
+    PointsAccount::query()
+        .filter(
+            PointsAccount::id.is_in(spent)
+                & PointsAccount::organization_id.eq(current_organization()),
+        )
+        .first_or_fail()
+        .await
 }
 
 /// Mark `redemption` fulfilled, with `code`, if it's still held.
