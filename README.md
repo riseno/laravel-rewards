@@ -17,7 +17,7 @@ its own; with `ticketing` and `invoices`, paid orders and invoices earn by thems
 providers.add(
     RewardsServiceProvider::new()
         .rule(Rule::new("review").points(10).cap(50, Period::Day))
-        .rule(Rule::new("purchase").per(Money::of("1.00", "USD")?, 1))
+        .rule(Rule::new("purchase").per(Money::of("1.00", "USD").expect("a dollar"), 1))
         .tier(Tier::new("gold", 5_000).multiplier(1.5).perk("free_shipping")),
 );
 
@@ -66,6 +66,7 @@ laravel-rewards = "0.1"
 # use laravel::Application;
 // src/app.rs
 Application::configure().with_providers(|providers| {
+    // With its rules and tiers, as below: the closure returns (), so .expect(..) a rule's Money
     providers.add(laravel_rewards::RewardsServiceProvider::new());
 });
 ```
@@ -103,7 +104,7 @@ schedule the package registers itself:
 providers.add(
     RewardsServiceProvider::new()
         .rule(Rule::new("review").points(10).cap(50, Period::Day))   // 10 a review, 50 a day
-        .rule(Rule::new("purchase").per(Money::of("1.00", "USD")?, 1)), // a point a whole dollar
+        .rule(Rule::new("purchase").per(Money::of("1.00", "USD").expect("a dollar"), 1)), // a point a dollar
 );
 
 Rewards::award(&user, 500).for_("welcome").key("welcome").await?;   // once, however often it runs
@@ -129,6 +130,9 @@ match Rewards::deduct(&user, 300).for_("donation").await {
   `Period::Day`, `Week` (from Monday), `Month` and `Year` are calendar periods in UTC,
   `Period::Days(30)` the 30 days before now, and `Period::Lifetime` all time. `CapReached`'s
   `resets_at` is when the rule gives again.
+- **Adjustments**: `award(n)` puts points up and `deduct(n)` takes them down, each `.for_(reason)`.
+  A deduction is a `Spent` entry and fires `PointsSpent`, as any spend does, so an admin's
+  correction is told apart by its reason.
 - **Keys** make a change once: a second call with the key returns the first entry, so a retried
   job or webhook never pays twice. A key one kind of change used, such as an award, is `Invalid`
   for another, such as a deduction. A rule's key is also what a refund takes back by.
@@ -387,7 +391,8 @@ events.assert_dispatched::<PointsEarned>();
 
 `assert_awarded(&user, 50)`, `assert_awarded_for`, `assert_not_awarded`, `assert_balance` and
 `assert_redeemed` read the test's database, so they hold under `laravel::event::fake()` too, and
-fail with what there was. `mail::fake()` sees the mails `.notify()` queues.
+fail with what there was. `mail::fake()` sees the mails `.notify()` queues. The package reads
+`laravel::now()`, so `app.travel_to(..)` and `app.travel(..)` move caps, expiry and tiers.
 
 ## Many servers at once
 

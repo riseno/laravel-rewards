@@ -52,7 +52,7 @@ setting out of range fails it the same way.
 | Item | Does |
 | --- | --- |
 | `Rewards::award(&owner, n)` | An `Earned` entry of exactly `n`, expiring after `REWARDS_EXPIRE_AFTER_DAYS`; `PointsEarned` |
-| `Rewards::deduct(&owner, n)` | A `Spent` entry of `-n`; `PointsSpent`; `NotEnoughPoints` when they can spend fewer |
+| `Rewards::deduct(&owner, n)` | A `Spent` entry of `-n`; `PointsSpent`; `NotEnoughPoints` when they can spend fewer. An admin's correction down is a deduction too, told apart by its reason |
 | `PendingPoints`: `.for_(reason)`, `.metadata(json)`, `.key(key)` | Then `.await` for the `LedgerEntry` |
 | `Rewards::earn(&owner, rule)` | The rule's points, times the tier's multiplier, rounded once, within its cap; `PointsEarned`. `UnknownRule`, `CapReached`, `WrongCurrency` |
 | `PendingEarn`: `.spend(Money)`, `.metadata(json)`, `.key(key)` | Then `.await` for `Option<LedgerEntry>`: `None` when it earns 0 |
@@ -190,7 +190,8 @@ middleware.
 | `assert_redeemed(&owner, &reward)` | A redemption of `reward` that wasn't released |
 
 They read the database, so they hold under `laravel::event::fake()`, which stops the listeners
-but not the ledger.
+but not the ledger. The package reads `laravel::now()`, so `app.travel_to(..)` and
+`app.travel(..)` move caps, expiry and tiers.
 
 ## Errors
 
