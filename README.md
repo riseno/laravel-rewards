@@ -328,8 +328,9 @@ providers.add(
   nothing.
 - **`invoices`**: a paid invoice made out to a `User` (`Invoice::make().buyer(&user)`) earns on its
   total less its credit notes, keyed `invoice:{id}`, and each later credit note takes back its
-  share, keyed `credit_note:{id}`. An invoice made from a ticketing order uses the order's keys,
-  so with both features an order earns once.
+  share, keyed `credit_note:{id}`. With `organization`, that's in the program of the invoice's
+  `organization_id`, whichever organization is current. An invoice laravel-ticketing made from an
+  order earns nothing, and nor do its credit notes take back: `ticketing` earns the order.
 - Both listen through the outbox, which delivers each event at least once on any server, and the
   keys make each earn once. What the package refuses, such as a cap reached, is logged and earns
   nothing; a database error fails the listener, so the outbox tries it again.
@@ -412,7 +413,8 @@ let (first, second) = tokio::join!(Rewards::deduct(&user, 80), Rewards::deduct(&
 
 ## Not supported yet
 
-- laravel-ticketing's outbox runs in no organization, so orders earn in organization 0.
+- laravel-ticketing's orders carry no organization and its outbox runs in none, so orders earn
+  outside any organization (0).
 - laravel-ticketing's `RefundFailed` isn't heard.
 - A refund of points from a `.points(n)` rule is refused and logged, by the integrations too.
 

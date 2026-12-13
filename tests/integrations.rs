@@ -261,7 +261,7 @@ async fn an_order_heard_after_its_refund_earns_on_what_it_kept() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_invoice_of_a_ticketing_order_earns_and_takes_back_with_the_order_once() {
+async fn an_invoice_of_a_ticketing_order_leaves_the_order_to_earn_and_take_back() {
     let cluster = shop(1).await;
     cluster
         .on(0, async || {
@@ -282,6 +282,7 @@ async fn an_invoice_of_a_ticketing_order_earns_and_takes_back_with_the_order_onc
             credited.credit_note.source_type = Some("ticketing_refunds".into());
             credited.credit_note.source_id = Some(9);
             event::dispatch(paid).await.unwrap();
+            assert!(moved(&taylor).await.is_empty());
             event::dispatch(order_paid(7, Some(taylor.id), "120.00"))
                 .await
                 .unwrap();
@@ -293,6 +294,65 @@ async fn an_invoice_of_a_ticketing_order_earns_and_takes_back_with_the_order_onc
                 moved(&taylor).await,
                 ["-40 ticketing_refund:9", "120 ticketing_order:7"]
             );
+        })
+        .await;
+}
+
+#[cfg(feature = "organization")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invoice_earns_in_its_organization_whichever_is_current() {
+    use laravel_organization::Organization;
+
+    let cluster = shop(1).await;
+    cluster
+        .on(0, async || {
+            let taylor = user("Taylor").await;
+            let events = event::fake();
+            let invoice = Invoice::make()
+                .organization(5)
+                .buyer(&taylor)
+                .line(Line::new("Ticket", usd("40.00")).quantity(3))
+                .issue()
+                .await
+                .unwrap()
+                .mark_paid()
+                .await
+                .unwrap();
+            let line = &invoice.lines().get().await.unwrap()[0];
+            invoice.credit().quantity(line, 1).await.unwrap();
+            tickets(&taylor).await.mark_paid().await.unwrap();
+            let paid = events.dispatched::<InvoicePaid>();
+            let (paid, mut ticketed) = (InvoicePaid::clone(&paid[0]), InvoicePaid::clone(&paid[1]));
+            let credited = InvoiceCredited::clone(&events.dispatched::<InvoiceCredited>()[0]);
+            drop(events);
+            ticketed.invoice.source_type = Some("ticketing_orders".into());
+            ticketed.invoice.source_id = Some(7);
+            let acme: Organization = serde_json::from_value(json!({
+                "id": 5, "owner_id": 1, "name": "Acme", "slug": "acme", "personal": false,
+                "settings": {}, "deleted_at": null, "suspended_at": null,
+                "created_at": "2026-12-11T09:30:00Z", "updated_at": "2026-12-11T09:30:00Z",
+            }))
+            .unwrap();
+            // Acme's invoice paid and credited from a webhook, in no organization, and the
+            // invoice of ticketing order 7 marked paid in Acme, as the outbox earns the order in
+            // none...
+            event::dispatch(paid).await.unwrap();
+            event::dispatch(credited).await.unwrap();
+            acme.make_current();
+            event::dispatch(ticketed).await.unwrap();
+            Organization::forget_current();
+            event::dispatch(order_paid(7, Some(taylor.id), "120.00"))
+                .await
+                .unwrap();
+            let accounts: Vec<(i64, i64)> = PointsAccount::query()
+                .order_by(PointsAccount::organization_id)
+                .get()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|account| (account.organization_id, account.balance))
+                .collect();
+            assert_eq!(accounts, [(0, 120), (5, 80)]);
         })
         .await;
 }

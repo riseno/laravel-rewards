@@ -232,7 +232,7 @@ its own at `resources/views/vendor/rewards/mail/points-expiring.html` and `tier-
 | Feature | Earns on | Key | Takes back on | Key |
 | --- | --- | --- | --- | --- |
 | `ticketing` | `OrderPaid`: the rule on the order's total, for `user_id` (shipped: less the refunds it has by then, which take nothing back when heard) | `ticketing_order:{order_id}` | `RefundIssued`: `.refund(amount)` | `ticketing_refund:{refund_id}` |
-| `invoices` | `InvoicePaid`: the rule on the invoice's total less its credit notes, for a buyer whose `buyer_type` is `M`'s table (shipped: the sketch had the whole total) | `invoice:{id}`; from a ticketing order, `ticketing_order:{source_id}` (shipped: added) | `InvoiceCredited`: `.refund(credit_note total)` | `credit_note:{id}`; from a ticketing refund, `ticketing_refund:{source_id}` (shipped: added) |
+| `invoices` | `InvoicePaid`: the rule on the invoice's total less its credit notes, for a buyer whose `buyer_type` is `M`'s table, in its `organization_id` (shipped: the sketch had the whole total, in the current organization); nothing for one laravel-ticketing made from an order (shipped: added) | `invoice:{id}` | `InvoiceCredited`: `.refund(credit_note total)` | `credit_note:{id}` |
 
 An event whose owner isn't an `M`, or no longer exists, earns nothing.
 

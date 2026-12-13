@@ -107,6 +107,13 @@ impl PendingEarn {
         self
     }
 
+    /// In organization `id`'s program, whichever is current.
+    #[cfg(feature = "invoices")]
+    pub(crate) fn organization(mut self, id: i64) -> Self {
+        self.owner.organization = id;
+        self
+    }
+
     async fn post(self) -> laravel::Result<Option<LedgerEntry>> {
         let program = laravel::resolve::<Program>().await?;
         locked(&self.owner, async |account| {

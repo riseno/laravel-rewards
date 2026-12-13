@@ -1,5 +1,5 @@
-//! laravel-invoices' paid invoices earn, keyed `invoice:{id}`, and their credit notes take back
-//! their share, keyed `credit_note:{id}`.
+//! laravel-invoices' paid invoices earn in their organization, keyed `invoice:{id}`, and their
+//! credit notes take back their share, keyed `credit_note:{id}`.
 
 use std::sync::Arc;
 
@@ -14,11 +14,12 @@ impl RewardsServiceProvider {
     /// Earn the rule `rule` on each laravel-invoices invoice made out to an `M`, on
     /// `InvoicePaid`, for what's left of its total after its credit notes, and take back each
     /// credit note's share of it on `InvoiceCredited`. Each earns or takes back once, however
-    /// often it's heard. An invoice made out to anyone else, or to an `M` that no longer
-    /// exists, earns nothing. An invoice made from a laravel-ticketing order earns with the
-    /// order's key, and a credit note made from its refund takes back with the refund's, so
-    /// with `.ticketing()` too an order earns once. Give `rule` a `per`, as a
-    /// credit note takes back the share of the spend it is.
+    /// often it's heard. With the `organization` feature, the points are in the program of the
+    /// invoice's `organization_id`, whichever is current, or outside any organization for an
+    /// invoice without one. An invoice made out to anyone else, or to an `M` that no longer
+    /// exists, earns nothing, and so does one laravel-ticketing made from an order, with its
+    /// credit notes, as [`ticketing`](Self::ticketing) earns the order. Give `rule` a `per`, as
+    /// a credit note takes back the share of the spend it is.
     ///
     /// ```
     /// use laravel_rewards::prelude::*;
@@ -41,7 +42,7 @@ impl RewardsServiceProvider {
                         let invoice = &paid.invoice;
                         // A credit note is marked paid once its money has gone back, which earns
                         // nothing...
-                        if invoice.kind != InvoiceKind::Invoice {
+                        if invoice.kind != InvoiceKind::Invoice || ticketing(invoice) {
                             return Ok(());
                         }
                         let Some(buyer) = buyer::<M>(invoice).await? else {
@@ -52,6 +53,7 @@ impl RewardsServiceProvider {
                             .subtract(invoice.credited)
                             .map_err(Error::from)?;
                         let earned = Rewards::earn(&buyer, rule)
+                            .organization(organization(invoice))
                             .spend(spend)
                             .metadata(json!({ "invoice": invoice.id }))
                             .key(key(invoice))
@@ -60,10 +62,14 @@ impl RewardsServiceProvider {
                     }
                 })
                 .listen(async |credited: Event<InvoiceCredited>| {
+                    if ticketing(&credited.invoice) {
+                        return Ok(());
+                    }
                     let Some(buyer) = buyer::<M>(&credited.invoice).await? else {
                         return Ok(());
                     };
                     let reversed = Rewards::reverse(&buyer, key(&credited.invoice))
+                        .organization(organization(&credited.invoice))
                         .refund(credited.credit_note.total)
                         .key(key(&credited.credit_note))
                         .await;
@@ -82,13 +88,28 @@ async fn buyer<M: HasPoints>(invoice: &Invoice) -> laravel::Result<Option<M>> {
     owner::<M>(invoice.buyer_id).await
 }
 
-/// The key `invoice` earns with, or a credit note takes back with: the laravel-ticketing order's
-/// or refund's it was made from, which the `ticketing` feature uses too.
+/// Whether laravel-ticketing made `invoice` from an order, or a refund of one.
+fn ticketing(invoice: &Invoice) -> bool {
+    matches!(
+        invoice.source_type.as_deref(),
+        Some("ticketing_orders" | "ticketing_refunds")
+    )
+}
+
+/// The organization whose program `invoice` earns in: its own, or none without the
+/// `organization` feature, as nothing would read the points there.
+fn organization(invoice: &Invoice) -> i64 {
+    if cfg!(feature = "organization") {
+        invoice.organization_id.unwrap_or(0)
+    } else {
+        0
+    }
+}
+
+/// The key `invoice` earns with, or a credit note takes back with.
 fn key(invoice: &Invoice) -> String {
-    match (invoice.source_type.as_deref(), invoice.source_id) {
-        (Some("ticketing_orders"), Some(id)) => format!("ticketing_order:{id}"),
-        (Some("ticketing_refunds"), Some(id)) => format!("ticketing_refund:{id}"),
-        _ if invoice.kind == InvoiceKind::CreditNote => format!("credit_note:{}", invoice.id),
+    match invoice.kind {
+        InvoiceKind::CreditNote => format!("credit_note:{}", invoice.id),
         _ => format!("invoice:{}", invoice.id),
     }
 }

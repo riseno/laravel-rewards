@@ -159,12 +159,14 @@ once.
 | laravel-invoices `InvoicePaid` | Earns the rule on `total` less `credited`, for an invoice (not a credit note) whose `buyer_type` is `M`'s table, with `{"invoice": id}` | `invoice:{id}` |
 | laravel-invoices `InvoiceCredited` | Takes back the credit note's `total` share of that | `credit_note:{id}` |
 
-An invoice whose source is a `ticketing_orders` row uses `ticketing_order:{source_id}`, and a
-credit note from a `ticketing_refunds` row `ticketing_refund:{source_id}`, so an order earns
-once with both features. An order without a user, or an owner that no longer exists, earns
-nothing. The package's refusals are logged (`CapReached` and `NotEarned` at `debug`, the rest at
-`warn`) and the listener succeeds; any other error fails it, so the outbox delivers the event
-again.
+An invoice whose source is a `ticketing_orders` or `ticketing_refunds` row, and its credit
+notes, earn and take back nothing, as `OrderPaid` and `RefundIssued` do it for the order. With
+the `organization` feature, an invoice's points are in the program of its `organization_id`
+(`0` for none), whichever organization is current, and an order's in the current one, which is
+none from laravel-ticketing's outbox. An order without a user, or an owner that no longer
+exists, earns nothing. The package's refusals are logged (`CapReached` and `NotEarned` at
+`debug`, the rest at `warn`) and the listener succeeds; any other error fails it, so the outbox
+delivers the event again.
 
 ## Organizations
 
