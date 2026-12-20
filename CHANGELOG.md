@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+Laravel Rust 0.4.0 support. 0.1 is for laravel-rust 0.3.
+
+- Built on `laravel-rust =0.4.0`, `laravel-currency` 0.2, and, behind their features,
+  `laravel-organization` 0.3, `laravel-ticketing` 0.3 and `laravel-invoices` 0.2.
+- Nothing forced: the public API is unchanged and no code needed a fix to build.
+- The account lock's write-first update stays, as the row lock on PostgreSQL and MySQL; its comment
+  no longer gives SQLite as the reason, whose transactions now begin immediately.
+- Every `insert_or_ignore` checked (one, the account row): its values are the model's table name,
+  integers and a timestamp, none of which MySQL cuts or SQLite skips as null.
+
 ## 0.1.0
 
 The first version: loyalty points for Laravel Rust 0.3, on SQLite, PostgreSQL and MySQL. The

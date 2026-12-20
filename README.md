@@ -58,9 +58,11 @@ Every type, method, event, table and message is in the [reference](docs/api.md).
 
 ```toml
 [dependencies]
-laravel-rewards = "0.1"
-# laravel-rewards = { version = "0.1", features = ["organization", "ticketing", "invoices"] }
+laravel-rewards = "0.2"
+# laravel-rewards = { version = "0.2", features = ["organization", "ticketing", "invoices"] }
 ```
+
+laravel-rewards 0.2 is for laravel-rust 0.4; 0.1 is for laravel-rust 0.3.
 
 ```rust,no_run
 # use laravel::Application;
@@ -86,7 +88,7 @@ impl HasPoints for User {}
 ```
 
 Then `cargo run -- migrate`: the package keeps four tables, `rewards_accounts`, `rewards_entries`,
-`rewards_rewards` and `rewards_redemptions`. It needs Laravel Rust 0.3 with a database (SQLite,
+`rewards_rewards` and `rewards_redemptions`. It needs Laravel Rust 0.4 with a database (SQLite,
 PostgreSQL or MySQL), and the scheduler's cron entry, as points expire and tiers move on a
 schedule the package registers itself:
 
@@ -295,7 +297,7 @@ its own accounts, balances and catalog, from the current organization.
 
 ```toml
 [dependencies]
-laravel-rewards = { version = "0.1", features = ["organization"] }
+laravel-rewards = { version = "0.2", features = ["organization"] }
 laravel-organization = "0.2"
 ```
 

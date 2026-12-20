@@ -94,10 +94,9 @@ impl PointsAccount {
 
     /// The owner's account, locked until the caller's transaction ends, made if there's none.
     pub(crate) async fn lock(owner: &Owner) -> laravel::Result<Self> {
-        // A write first, which changes nothing: SQLite's one write lock from the start, where a
-        // read that turns into a write fails when another server wrote between, and the row's
-        // lock on PostgreSQL and MySQL. MySQL counts an unchanged row as no row, so the read
-        // below says whether there's one...
+        // A write first, which changes nothing: the row's lock on PostgreSQL and MySQL (SQLite
+        // already holds its one write lock, as its transactions begin immediately). MySQL counts
+        // an unchanged row as no row, so the read below says whether there's one...
         owner
             .account()
             .update_values(values! { balance: col("balance") })
