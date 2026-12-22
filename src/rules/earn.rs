@@ -167,9 +167,8 @@ impl PendingEarn {
             let mut points = round_points(numerator, 1_000_000, RewardsConfig::current().rounding)?;
             if let Some((cap, period)) = rule.cap {
                 let zone = rule.zone()?;
-                let mut counted = LedgerEntry::query().filter(
-                    LedgerEntry::account_id.eq(account.id)
-                        & LedgerEntry::kind.eq(EntryKind::Earned)
+                let mut counted = account.entries().filter(
+                    LedgerEntry::kind.eq(EntryKind::Earned)
                         & LedgerEntry::reason.eq(rule.name.as_str()),
                 );
                 let now = laravel::now().timestamp();

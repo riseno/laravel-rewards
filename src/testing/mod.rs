@@ -100,10 +100,10 @@ pub async fn assert_redeemed<M: HasPoints>(owner: &M, reward: &Reward) {
     let account = read(owner.points_account().await);
     let redeemed = match account {
         Some(account) => read(
-            Redemption::query()
+            account
+                .redemptions()
                 .filter(
-                    Redemption::account_id.eq(account.id)
-                        & Redemption::reward_id.eq(reward.id)
+                    Redemption::reward_id.eq(reward.id)
                         & Redemption::status.ne(RedemptionStatus::Released),
                 )
                 .exists()

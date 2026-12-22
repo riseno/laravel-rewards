@@ -1,10 +1,11 @@
 use laravel::db::{self, col, values};
 use laravel::model::model;
 use laravel::time::Timestamp;
+use serde_json::Value;
 
-use crate::HasPoints;
 use crate::models::ATTEMPTS;
 use crate::models::owner::Owner;
+use crate::{HasPoints, LedgerEntry, Redemption};
 
 /// One owner's points in one program: the cached balance, which moves in the same transaction
 /// as the ledger entry that moves it, and the tier. Made the first time the owner earns.
@@ -17,13 +18,18 @@ use crate::models::owner::Owner;
 /// let balance = account.map_or(0, |account| account.balance);
 /// # Ok(()) }
 /// ```
+#[cfg_attr(
+    feature = "organization",
+    laravel_organization::belongs_to_organization
+)]
 #[model(table = "rewards_accounts")]
 #[non_exhaustive]
 pub struct PointsAccount {
     pub id: i64,
     /// The owning model's table, such as `users`.
     pub owner_type: String,
-    pub owner_id: i64,
+    /// The owning model's key, as text: `42`, or a UUID.
+    pub owner_id: String,
     /// The organization whose program it's in, `0` outside one.
     #[default]
     pub organization_id: i64,
@@ -57,11 +63,43 @@ impl PointsAccount {
         if self.owner_type != M::META.table {
             return Ok(None);
         }
+        // An integer key reads as JSON, a UUID or a string as a JSON string...
+        let key = serde_json::from_str::<M::Key>(&self.owner_id)
+            .or_else(|_| serde_json::from_value(Value::String(self.owner_id.clone())));
+        let Ok(key) = key else {
+            return Ok(None);
+        };
         // ponytail: the default connection's table, which is the model's unless it names another.
-        db::table(M::META.table)
-            .filter(col(M::META.key.name()).eq(self.owner_id))
-            .first::<M>()
-            .await
+        let owner = db::table(M::META.table)
+            .filter(M::META.key.eq(key))
+            .first::<M>();
+        // By the key this account holds, which laravel-organization's guard would refuse for a
+        // scoped owner, such as a family's person: row-level security still holds it to the
+        // current organization...
+        #[cfg(feature = "organization")]
+        let owner = laravel_organization::without_organization_scope(owner);
+        owner.await
+    }
+
+    /// This account's row, as a query, for an update of its columns.
+    pub(crate) fn row(&self) -> db::Builder<Self> {
+        Self::query().filter(Self::id.eq(self.id) & Self::organization_id.eq(self.organization_id))
+    }
+
+    /// Its ledger entries, as a query.
+    pub(crate) fn entries(&self) -> db::Builder<LedgerEntry> {
+        LedgerEntry::query().filter(
+            LedgerEntry::account_id.eq(self.id)
+                & LedgerEntry::organization_id.eq(self.organization_id),
+        )
+    }
+
+    /// Its redemptions, as a query.
+    pub(crate) fn redemptions(&self) -> db::Builder<Redemption> {
+        Redemption::query().filter(
+            Redemption::account_id.eq(self.id)
+                & Redemption::organization_id.eq(self.organization_id),
+        )
     }
 
     /// Make the owner's account if there's none, before the transaction that locks it starts, so
@@ -73,22 +111,27 @@ impl PointsAccount {
             return Ok(());
         }
         let now = laravel::now().timestamp();
-        db::transaction_with_attempts(ATTEMPTS, async |transaction| {
+        let insert = db::transaction_with_attempts(ATTEMPTS, async |transaction| {
             if transaction.level() > 1 {
                 return Ok(0);
             }
             db::table("rewards_accounts")
                 .insert_or_ignore(values! {
                     owner_type: owner.kind.as_str(),
-                    owner_id: owner.id,
+                    owner_id: owner.id.as_str(),
                     organization_id: owner.organization,
                     balance: 0,
                     created_at: now,
                     updated_at: now,
                 })
                 .await
-        })
-        .await?;
+        });
+        // laravel-organization's guard refuses an `insert or ignore` of a scoped table, as it
+        // can't tell whose row it skips: this one names its organization, and skips only the
+        // owner's own row...
+        #[cfg(feature = "organization")]
+        let insert = laravel_organization::without_organization_scope(insert);
+        insert.await?;
         Ok(())
     }
 
@@ -109,7 +152,7 @@ impl PointsAccount {
         let made = db::transaction(async |_| {
             Self::create()
                 .owner_type(owner.kind.as_str())
-                .owner_id(owner.id)
+                .owner_id(owner.id.as_str())
                 .organization_id(owner.organization)
                 .await
         })

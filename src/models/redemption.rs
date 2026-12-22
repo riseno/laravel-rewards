@@ -31,16 +31,26 @@ pub enum RedemptionStatus {
 /// use laravel_rewards::{Redemption, RedemptionStatus};
 ///
 /// let waiting = Redemption::query()
-///     .filter(Redemption::account_id.eq(account.id) & Redemption::status.eq(RedemptionStatus::Held))
+///     .filter(
+///         Redemption::account_id.eq(account.id)
+///             & Redemption::organization_id.eq(account.organization_id)
+///             & Redemption::status.eq(RedemptionStatus::Held),
+///     )
 ///     .get()
 ///     .await?;
 /// # Ok(()) }
 /// ```
+#[cfg_attr(
+    feature = "organization",
+    laravel_organization::belongs_to_organization
+)]
 #[model(table = "rewards_redemptions")]
 #[non_exhaustive]
 pub struct Redemption {
     pub id: i64,
     pub account_id: i64,
+    /// Its account's organization, `0` outside one.
+    pub organization_id: i64,
     pub reward_id: i64,
     /// The points it took.
     pub points: i64,

@@ -1,7 +1,7 @@
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
-use laravel::db::{col, values};
+use laravel::db::{Builder, col, values};
 use laravel::model::{Model, ModelNotFound};
 use serde_json::{Value, json};
 
@@ -47,10 +47,12 @@ impl Rewards {
     /// ```
     pub async fn fulfil(redemption: &Redemption) -> laravel::Result<Redemption> {
         let account = account_of(redemption).await?;
-        let fulfilled = hand_over(redemption, None).await?;
+        let fulfilled = hand_over(&account, redemption, None).await?;
         RewardRedeemed {
+            reward: rewards_in(account.organization_id)
+                .find_or_fail(fulfilled.reward_id)
+                .await?,
             account,
-            reward: Reward::query().find_or_fail(fulfilled.reward_id).await?,
             redemption: fulfilled.clone(),
         }
         .dispatch()
@@ -69,14 +71,10 @@ impl Rewards {
     /// # Ok(()) }
     /// ```
     pub async fn release(redemption: &Redemption) -> laravel::Result<Redemption> {
-        let account = account_of(redemption).await?;
-        let owner = Owner {
-            kind: account.owner_type,
-            id: account.owner_id,
-            organization: account.organization_id,
-        };
+        let owner = Owner::of_account(&account_of(redemption).await?);
         locked(&owner, async |account| {
-            let changed = Redemption::query()
+            let changed = account
+                .redemptions()
                 .filter(
                     Redemption::id.eq(redemption.id)
                         & Redemption::status.eq(RedemptionStatus::Held),
@@ -85,14 +83,16 @@ impl Rewards {
                 .status(RedemptionStatus::Released)
                 .released_at(laravel::now())
                 .await?;
-            let released = moved_on(redemption, changed).await?;
-            let reward = Reward::query().find_or_fail(released.reward_id).await?;
+            let released = moved_on(account, redemption, changed).await?;
+            let reward = rewards_in(account.organization_id)
+                .find_or_fail(released.reward_id)
+                .await?;
             let mut posting = Posting::new(EntryKind::Released, released.points);
             posting.reason = Some(reward.name.clone());
             posting.metadata = details(&reward, &released);
             posting.expires_at = RewardsConfig::current().expires_at(laravel::now().timestamp());
             post(account, posting).await?;
-            Reward::query()
+            rewards_in(account.organization_id)
                 .filter(Reward::id.eq(reward.id) & Reward::stock.is_not_null())
                 .update_values(values! { stock: col("stock") + 1 })
                 .await?;
@@ -114,16 +114,14 @@ impl Rewards {
         let unknown = || Error::UnknownCoupon {
             code: code.to_owned(),
         };
-        let coupon = Redemption::query()
+        let coupons =
+            || Redemption::query().filter(Redemption::organization_id.eq(current_organization()));
+        let coupon = coupons()
             .filter(Redemption::code.eq(code))
             .first()
             .await?
             .ok_or_else(unknown)?;
-        let reward = Reward::query().find_or_fail(coupon.reward_id).await?;
-        if reward.organization_id != current_organization() {
-            return Err(unknown().into());
-        }
-        let used = Redemption::query()
+        let used = coupons()
             .filter(Redemption::id.eq(coupon.id) & Redemption::used_at.is_null())
             .update()
             .used_at(laravel::now())
@@ -134,7 +132,7 @@ impl Rewards {
             }
             .into());
         }
-        Redemption::query().find_or_fail(coupon.id).await
+        coupons().find_or_fail(coupon.id).await
     }
 }
 
@@ -182,10 +180,9 @@ impl PendingRedemption {
                     ))
                     .into());
                 };
-                return Ok((Redemption::query().find_or_fail(id).await?, None));
+                return Ok((account.redemptions().find_or_fail(id).await?, None));
             }
-            let reward = Reward::query()
-                .filter(Reward::organization_id.eq(self.owner.organization))
+            let reward = rewards_in(account.organization_id)
                 .find_or_fail(self.reward.id)
                 .await?;
             if !reward.active {
@@ -204,7 +201,7 @@ impl PendingRedemption {
             }
             let fulfils = fulfilments.named(&reward.fulfilment)?;
             if reward.stock.is_some() {
-                let taken = Reward::query()
+                let taken = rewards_in(account.organization_id)
                     .filter(Reward::id.eq(reward.id) & Reward::stock.gt(0_i64))
                     .update_values(values! { stock: col("stock") - 1 })
                     .await?;
@@ -217,6 +214,7 @@ impl PendingRedemption {
             }
             let held = Redemption::create()
                 .account_id(account.id)
+                .organization_id(account.organization_id)
                 .reward_id(reward.id)
                 .points(reward.cost)
                 .status(RedemptionStatus::Held)
@@ -234,8 +232,8 @@ impl PendingRedemption {
         };
         let handed = match fulfils.fulfil(&held, &reward).await {
             Ok(Fulfilment::Later) => return Ok(held),
-            Ok(Fulfilment::Done) => hand_over(&held, None).await,
-            Ok(Fulfilment::Code(code)) => hand_over(&held, Some(code)).await,
+            Ok(Fulfilment::Done) => hand_over(&account, &held, None).await,
+            Ok(Fulfilment::Code(code)) => hand_over(&account, &held, Some(code)).await,
             Err(error) => Err(error),
         };
         match handed {
@@ -270,7 +268,10 @@ impl IntoFuture for PendingRedemption {
 /// organization's program: another organization's redemption isn't found.
 async fn account_of(redemption: &Redemption) -> laravel::Result<PointsAccount> {
     let spent = Redemption::query()
-        .filter(Redemption::id.eq(redemption.id))
+        .filter(
+            Redemption::id.eq(redemption.id)
+                & Redemption::organization_id.eq(current_organization()),
+        )
         .select_column(Redemption::account_id);
     PointsAccount::query()
         .filter(
@@ -288,22 +289,36 @@ async fn account_of(redemption: &Redemption) -> laravel::Result<PointsAccount> {
         })
 }
 
-/// Mark `redemption` fulfilled, with `code`, if it's still held.
-async fn hand_over(redemption: &Redemption, code: Option<String>) -> laravel::Result<Redemption> {
-    let changed = Redemption::query()
+/// The rewards of organization `id`'s catalog, active or not, as a query.
+fn rewards_in(id: i64) -> Builder<Reward> {
+    Reward::query().filter(Reward::organization_id.eq(id))
+}
+
+/// Mark `account`'s `redemption` fulfilled, with `code`, if it's still held.
+async fn hand_over(
+    account: &PointsAccount,
+    redemption: &Redemption,
+    code: Option<String>,
+) -> laravel::Result<Redemption> {
+    let changed = account
+        .redemptions()
         .filter(Redemption::id.eq(redemption.id) & Redemption::status.eq(RedemptionStatus::Held))
         .update()
         .status(RedemptionStatus::Fulfilled)
         .code(code)
         .fulfilled_at(laravel::now())
         .await?;
-    moved_on(redemption, changed).await
+    moved_on(account, redemption, changed).await
 }
 
-/// `redemption` as it is now that `changed` rows moved it on from held, or the error that says
-/// where another call moved it first.
-async fn moved_on(redemption: &Redemption, changed: u64) -> laravel::Result<Redemption> {
-    let now = Redemption::query().find_or_fail(redemption.id).await?;
+/// `account`'s `redemption` as it is now that `changed` rows moved it on from held, or the error
+/// that says where another call moved it first.
+async fn moved_on(
+    account: &PointsAccount,
+    redemption: &Redemption,
+    changed: u64,
+) -> laravel::Result<Redemption> {
+    let now = account.redemptions().find_or_fail(redemption.id).await?;
     match (changed, now.status) {
         (0, RedemptionStatus::Fulfilled) => {
             Err(Error::AlreadyFulfilled { redemption: now.id }.into())

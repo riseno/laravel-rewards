@@ -12,6 +12,10 @@ use laravel::time::Timestamp;
 /// let catalog = Reward::catalog().get().await?;
 /// # Ok(()) }
 /// ```
+#[cfg_attr(
+    feature = "organization",
+    laravel_organization::belongs_to_organization
+)]
 #[model(table = "rewards_rewards")]
 #[non_exhaustive]
 pub struct Reward {

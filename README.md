@@ -58,11 +58,11 @@ Every type, method, event, table and message is in the [reference](docs/api.md).
 
 ```toml
 [dependencies]
-laravel-rewards = "0.2"
-# laravel-rewards = { version = "0.2", features = ["organization", "ticketing", "invoices"] }
+laravel-rewards = "0.3"
+# laravel-rewards = { version = "0.3", features = ["organization", "ticketing", "invoices"] }
 ```
 
-laravel-rewards 0.2 is for laravel-rust 0.4; 0.1 is for laravel-rust 0.3.
+laravel-rewards 0.3 and 0.2 are for laravel-rust 0.4; 0.1 is for laravel-rust 0.3.
 
 ```rust,no_run
 # use laravel::Application;
@@ -86,6 +86,9 @@ pub struct User {
 
 impl HasPoints for User {}
 ```
+
+Any model collects points the same way, whatever its key: a `u64`, an `i64`, a `Uuid`, a `Ulid`
+or a `String`, as a family's kid without an account below.
 
 Then `cargo run -- migrate`: the package keeps four tables, `rewards_accounts`, `rewards_entries`,
 `rewards_rewards` and `rewards_redemptions`. It needs Laravel Rust 0.4 with a database (SQLite,
@@ -293,26 +296,25 @@ Rewards::release(&parcel).await?;                          // or not: the points
 ## Organizations
 
 With the `organization` feature, each laravel-organization organization runs a program of its own:
-its own accounts, balances and catalog, from the current organization.
+its own accounts, balances, catalog and redemptions, from the current organization.
 
 ```toml
 [dependencies]
-laravel-rewards = { version = "0.2", features = ["organization"] }
-laravel-organization = "0.2"
+laravel-rewards = { version = "0.3", features = ["organization"] }
+laravel-organization = "0.4"
 ```
 
 ```rust,no_run
 # #[cfg(feature = "organization")]
 # mod example {
 # #[laravel::model::model] #[derive(laravel::auth::Authenticatable)] pub struct User { pub id: u64, pub email: String, #[serde(skip)] pub password: laravel::hash::PasswordHash, #[serde(skip)] pub remember_token: Option<laravel::auth::RememberToken> }
-# impl laravel_rewards::HasPoints for User {}
 use laravel_organization::{HasOrganizations, OrganizationServiceProvider};
 
 impl HasOrganizations for User {}
 
 # fn example(providers: &mut laravel::foundation::Providers) {
 // src/app.rs, beside the rewards' provider
-providers.add(OrganizationServiceProvider::<User>::new());
+providers.add(OrganizationServiceProvider::<User>::new().row_level_security());
 // src/routes.rs: route.middleware((Authenticate, IdentifyOrganization)).group(..)
 # }
 # }
@@ -326,33 +328,71 @@ README](https://github.com/riseno/laravel-organization#the-current-organization)
 # #[cfg(feature = "organization")]
 # mod example {
 # use laravel_rewards::prelude::*;
-# #[laravel::model::model] pub struct User { pub id: u64, pub email: String }
-# impl HasPoints for User {}
-use laravel_organization::Organization;
+use laravel::model::model;
+use laravel::str::Uuid;
+use laravel_organization::{Organization, belongs_to_organization};
 
-# async fn example(user: User, acme: Organization) -> laravel::Result<()> {
+// A family's kid, who has no account
+#[belongs_to_organization]
+#[model]
+pub struct Person {
+    pub id: Uuid,
+    pub organization_id: i64,
+    pub name: String,
+}
+
+impl HasPoints for Person {}
+
+# async fn example(leo: Person, ice_cream: Reward, smiths: Organization) -> laravel::Result<()> {
 // In a request IdentifyOrganization resolved: the current organization's points
-Rewards::award(&user, 50).for_("signup").await?;
+Rewards::award(&leo, 10).for_("dishes").await?;
+let held = Rewards::redeem(&leo, &ice_cream).await?;   // a fulfilment that answers Later
 
 // Anywhere else, name the organization
-acme.execute(|| Rewards::award(&user, 50).for_("signup")).await?;
-let points = acme.execute(|| user.points()).await?;
+smiths.execute(|| Rewards::fulfil(&held)).await?;      // or release: the points come back
+let points = smiths.execute(|| leo.points()).await?;
 # Ok(()) }
 # }
 ```
 
-- Outside any organization, points go to organization 0, as without the feature.
+- The four models are laravel-organization's scoped models: `Redemption::scoped()` is the
+  current organization's redemptions, `.filter(Redemption::status.eq(RedemptionStatus::Held))`
+  those still held, and `Scoped<Redemption>` binds a route's. Its guard refuses a query of the
+  rewards' tables without `organization_id`, and an organization's export and purge take their
+  rows.
 - `Rewards::redeem`, `fulfil`, `release` and `use_coupon` find only the current organization's
   rewards, redemptions and coupons: another organization's is a 404, `ModelNotFound` naming the
   `Reward` or `Redemption` as for a deleted one, or `UnknownCoupon`.
-- A `Redemption` has no `organization_id`: find a customer's through their account,
-  `Redemption::account_id.eq(account.id)` with `user.points_account()`, so a route never shows
-  another organization's.
+- Outside any organization, points go to organization 0, as without the feature.
 - A queued job runs in no organization unless its `middleware()` is laravel-organization's
   `InOrganization`, which runs it in the organization that dispatched it: a job that fulfils a
   held redemption needs it. To test one, dispatch it on the sync queue inside
   `acme.execute(|| ShipMerch { .. }.dispatch())`; `app.job(..)` runs it in no organization.
 - Rules and tiers are the same for every organization: the provider's.
+
+With `row_level_security()` on PostgreSQL, protect the rewards' tables in a migration of yours,
+after the package's, as any scoped model's table:
+
+```rust,no_run
+# #[cfg(feature = "organization")]
+# mod example {
+use laravel::db::Transaction;
+
+// database/migrations/2026_12_22_000000_secure_rewards_tables.rs
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
+    for table in ["rewards_accounts", "rewards_entries", "rewards_rewards", "rewards_redemptions"] {
+        laravel_organization::rls::enable(tx, table).await?;
+    }
+    Ok(())
+}
+# }
+```
+
+The database then shows each organization its own rows alone, to an application role that's
+neither a superuser nor `BYPASSRLS`, and refuses a call outside any organization rather than
+return nothing. `rewards:expire` and `rewards:tiers` read every organization's accounts inside
+`rls::bypass` and change each one inside its organization, so its listeners hear it there;
+`require_row_level_security()` lets the server start only once all four are protected.
 
 ## Orders and invoices
 

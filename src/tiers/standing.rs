@@ -20,8 +20,8 @@ pub(crate) async fn evaluate(account: &mut PointsAccount, taken: i64) -> laravel
         return Ok(());
     }
 
-    PointsAccount::query()
-        .filter(PointsAccount::id.eq(account.id))
+    account
+        .row()
         .update()
         .tier(to.clone())
         .tier_since(since)
@@ -63,10 +63,9 @@ async fn standing(
     taken: i64,
 ) -> laravel::Result<(Option<String>, Option<Timestamp>, Option<Timestamp>)> {
     let now = laravel::now().timestamp();
-    let mut entries = LedgerEntry::query().filter(
-        LedgerEntry::account_id.eq(account.id)
-            & LedgerEntry::kind.is_in([EntryKind::Earned, EntryKind::Reversed]),
-    );
+    let mut entries = account
+        .entries()
+        .filter(LedgerEntry::kind.is_in([EntryKind::Earned, EntryKind::Reversed]));
     // Tier periods count on UTC's calendar...
     if let Some(start) = program.tier_period.start(now, &TimeZone::UTC) {
         entries = entries.filter(LedgerEntry::created_at.ge(start));
@@ -134,10 +133,10 @@ async fn fell_short(
     else {
         return Ok(None);
     };
-    let entries: Vec<(Timestamp, i64)> = LedgerEntry::query()
+    let entries: Vec<(Timestamp, i64)> = account
+        .entries()
         .filter(
-            LedgerEntry::account_id.eq(account.id)
-                & LedgerEntry::kind.is_in([EntryKind::Earned, EntryKind::Reversed])
+            LedgerEntry::kind.is_in([EntryKind::Earned, EntryKind::Reversed])
                 & LedgerEntry::created_at.ge(from),
         )
         .oldest(LedgerEntry::created_at)

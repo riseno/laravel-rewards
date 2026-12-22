@@ -3,11 +3,9 @@
 use laravel::console::{Console, clap};
 use laravel::container::Registrar;
 use laravel::db;
-use laravel::stream::TryStreamExt;
 use laravel::time::{Dates, ToSpan};
 
-use crate::models::ledger::locked;
-use crate::models::owner::Owner;
+use super::each;
 use crate::rules::expiry::{LOTS, sweep, warn};
 use crate::{LedgerEntry, PointsAccount, RewardsConfig};
 
@@ -59,27 +57,6 @@ impl Expire {
         ));
         Ok(())
     }
-}
-
-/// Run `work` on each account `accounts` finds, locked, in a transaction of its own: how many.
-async fn each(
-    accounts: db::Builder<PointsAccount>,
-    work: impl AsyncFnOnce(&mut PointsAccount) -> laravel::Result<()> + Clone,
-) -> laravel::Result<usize> {
-    let mut count = 0;
-    let mut chunks = accounts.chunk_by_id(100);
-    while let Some(chunk) = chunks.try_next().await? {
-        for account in chunk {
-            let owner = Owner {
-                kind: account.owner_type,
-                id: account.owner_id,
-                organization: account.organization_id,
-            };
-            locked(&owner, work.clone()).await?;
-            count += 1;
-        }
-    }
-    Ok(count)
 }
 
 pub(crate) fn register(app: &mut Registrar) {

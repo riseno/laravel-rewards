@@ -36,10 +36,10 @@ pub(crate) async fn spendable(account: &PointsAccount) -> laravel::Result<i64> {
 /// them. Lots that expire at one time are one lot.
 pub(crate) async fn warn(account: &mut PointsAccount, until: Timestamp) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
-    let lots = LedgerEntry::query()
+    let lots = account
+        .entries()
         .filter(
-            LedgerEntry::account_id.eq(account.id)
-                & LedgerEntry::kind.is_in(LOTS)
+            LedgerEntry::kind.is_in(LOTS)
                 & LedgerEntry::expires_at.gt(now)
                 & LedgerEntry::expires_at.le(until),
         )
@@ -72,11 +72,7 @@ pub(crate) async fn warn(account: &mut PointsAccount, until: Timestamp) -> larav
         last = Some(at);
     }
     if last != account.warned_until {
-        PointsAccount::query()
-            .filter(PointsAccount::id.eq(account.id))
-            .update()
-            .warned_until(last)
-            .await?;
+        account.row().update().warned_until(last).await?;
         account.warned_until = last;
     }
     Ok(())
@@ -90,10 +86,10 @@ async fn expired(account: &PointsAccount) -> laravel::Result<i64> {
 
 /// The points of `account`'s lots that are still live at `at`.
 async fn live(account: &PointsAccount, at: Timestamp) -> laravel::Result<i64> {
-    let live = LedgerEntry::query()
+    let live = account
+        .entries()
         .filter(
-            LedgerEntry::account_id.eq(account.id)
-                & LedgerEntry::kind.is_in(LOTS)
+            LedgerEntry::kind.is_in(LOTS)
                 & (LedgerEntry::expires_at.is_null() | LedgerEntry::expires_at.gt(at)),
         )
         .sum::<i64>(LedgerEntry::points)

@@ -1,3 +1,5 @@
+#[cfg(feature = "organization")]
+use laravel::model::Draft;
 use laravel::model::{Changes, Hooks, model};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -45,11 +47,17 @@ pub enum EntryKind {
 /// }
 /// # Ok(()) }
 /// ```
+#[cfg_attr(
+    feature = "organization",
+    laravel_organization::belongs_to_organization
+)]
 #[model(table = "rewards_entries", hooks)]
 #[non_exhaustive]
 pub struct LedgerEntry {
     pub id: i64,
     pub account_id: i64,
+    /// Its account's organization, `0` outside one.
+    pub organization_id: i64,
     #[default]
     pub kind: EntryKind,
     /// Signed: positive in, negative out.
@@ -75,6 +83,11 @@ pub struct LedgerEntry {
 
 /// The ledger is append-only, so the model refuses to change or delete an entry.
 impl Hooks for LedgerEntry {
+    #[cfg(feature = "organization")]
+    async fn creating(entry: &mut Draft<Self>) -> laravel::Result<()> {
+        laravel_organization::hooks::creating(entry)
+    }
+
     async fn updating(&mut self, _changes: &Changes<Self>) -> laravel::Result<()> {
         Err(append_only(self.id).into())
     }

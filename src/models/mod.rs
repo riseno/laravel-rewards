@@ -8,7 +8,7 @@ mod reward;
 pub use account::PointsAccount;
 pub use entry::{EntryKind, LedgerEntry};
 pub use ledger::{PendingPoints, Rewards};
-pub use owner::{HasPoints, OwnerKey};
+pub use owner::HasPoints;
 pub use redemption::{Redemption, RedemptionStatus};
 pub use reward::Reward;
 

@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::future::{Future, IntoFuture};
 
 use laravel::db;
 use laravel::model::Model;
@@ -7,11 +7,12 @@ use crate::service_provider::Program;
 use crate::{LedgerEntry, PointsAccount, Tier};
 
 /// Whose points: the model's table and key, and the organization whose program they're in, `0`
-/// outside one. A command that works through accounts builds one from an account's columns.
+/// outside one. The key is kept as text, so any model key fits: a `u64`, an `i64`, a `Uuid`, a
+/// `Ulid` or a `String`.
 #[derive(Clone, Debug)]
 pub(crate) struct Owner {
     pub(crate) kind: String,
-    pub(crate) id: i64,
+    pub(crate) id: String,
     pub(crate) organization: i64,
 }
 
@@ -20,8 +21,17 @@ impl Owner {
     pub(crate) fn of<M: HasPoints>(model: &M) -> Self {
         Self {
             kind: M::META.table.to_owned(),
-            id: M::META.key.get(model).to_i64(),
+            id: M::META.key.get(model).to_string(),
             organization: current_organization(),
+        }
+    }
+
+    /// The owner of `account`'s points, as a command that works through accounts finds them.
+    pub(crate) fn of_account(account: &PointsAccount) -> Self {
+        Self {
+            kind: account.owner_type.clone(),
+            id: account.owner_id.clone(),
+            organization: account.organization_id,
         }
     }
 
@@ -29,7 +39,7 @@ impl Owner {
     pub(crate) fn account(&self) -> db::Builder<PointsAccount> {
         PointsAccount::query().filter(
             PointsAccount::owner_type.eq(self.kind.as_str())
-                & PointsAccount::owner_id.eq(self.id)
+                & PointsAccount::owner_id.eq(self.id.as_str())
                 & PointsAccount::organization_id.eq(self.organization),
         )
     }
@@ -45,41 +55,53 @@ pub(crate) fn current_organization() -> i64 {
     0
 }
 
-/// The key of a model that has points: the `u64` that `laravel new` generates, or an `i64`. The
-/// account keeps it as an `i64`.
-///
-/// ```
-/// use laravel_rewards::OwnerKey;
-///
-/// assert_eq!(42_u64.to_i64(), 42);
-/// ```
-pub trait OwnerKey: Copy + Send + Sync + 'static + private::Sealed {
-    /// The key as the account keeps it.
-    fn to_i64(self) -> i64;
+/// Run `work` across organizations: past row-level security and laravel-organization's guard,
+/// as `rls::bypass` does, for a command's read of every organization's accounts and a write to
+/// an organization that isn't the current one.
+#[cfg(feature = "organization")]
+pub(crate) async fn across<T, F>(work: impl FnOnce() -> F) -> laravel::Result<T>
+where
+    F: IntoFuture<Output = laravel::Result<T>>,
+{
+    laravel_organization::rls::bypass(work).await
 }
 
-impl OwnerKey for i64 {
-    fn to_i64(self) -> i64 {
-        self
+#[cfg(not(feature = "organization"))]
+pub(crate) async fn across<T, F>(work: impl FnOnce() -> F) -> laravel::Result<T>
+where
+    F: IntoFuture<Output = laravel::Result<T>>,
+{
+    work().await
+}
+
+/// Run `work` in organization `id`, as `execute` does, so its rows are in reach and its listeners
+/// hear it there; across organizations for `0`. `None` when the organization is gone.
+#[cfg(feature = "organization")]
+pub(crate) async fn within<T, F>(id: i64, work: impl FnOnce() -> F) -> laravel::Result<Option<T>>
+where
+    F: IntoFuture<Output = laravel::Result<T>>,
+{
+    if id == 0 {
+        return across(work).await.map(Some);
+    }
+    let organization = laravel_organization::Organization::query().find(id).await?;
+    match organization {
+        Some(organization) => organization.execute(work).await.map(Some),
+        None => Ok(None),
     }
 }
 
-// A bijection, so a key past `i64::MAX`, which no database's sequence reaches, still names one
-// model...
-impl OwnerKey for u64 {
-    fn to_i64(self) -> i64 {
-        self.cast_signed()
-    }
-}
-
-mod private {
-    pub trait Sealed {}
-    impl Sealed for i64 {}
-    impl Sealed for u64 {}
+#[cfg(not(feature = "organization"))]
+pub(crate) async fn within<T, F>(_: i64, work: impl FnOnce() -> F) -> laravel::Result<Option<T>>
+where
+    F: IntoFuture<Output = laravel::Result<T>>,
+{
+    work().await.map(Some)
 }
 
 /// A model that earns and spends points, such as the application's user, as Cashier's
-/// `Billable` is. Implement it with an empty `impl`:
+/// `Billable` is, or any other model, whatever its key: a `u64`, an `i64`, a `Uuid`, a `Ulid` or
+/// a `String`. Implement it with an empty `impl`:
 ///
 /// ```no_run
 /// use laravel::model::model;
@@ -102,7 +124,7 @@ mod private {
 ///
 /// Its account is made the first time it earns, one per model and, with the `organization`
 /// feature, per organization: the current one's, so each organization runs a program of its own.
-pub trait HasPoints: Model<Key: OwnerKey> {
+pub trait HasPoints: Model {
     /// The points it can spend now: its balance less what has expired, `0` before it earns any.
     ///
     /// ```no_run
@@ -129,9 +151,12 @@ pub trait HasPoints: Model<Key: OwnerKey> {
     /// # Ok(()) }
     /// ```
     fn points_history(&self) -> db::Builder<LedgerEntry> {
-        let account = Owner::of(self).account().select_column(PointsAccount::id);
+        let owner = Owner::of(self);
         LedgerEntry::query()
-            .filter(LedgerEntry::account_id.is_in(account))
+            .filter(
+                LedgerEntry::account_id.is_in(owner.account().select_column(PointsAccount::id))
+                    & LedgerEntry::organization_id.eq(owner.organization),
+            )
             .latest(LedgerEntry::id)
     }
 

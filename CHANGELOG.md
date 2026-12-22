@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+Points for any model, whatever its key, and the rewards' tables under laravel-organization 0.4's
+row-level security. Breaking: read Upgrading, below. One migration.
+
+- `HasPoints` fits any model: a `u64`, an `i64`, a `Uuid`, a `Ulid` or a `String` key, as a
+  family's kid without an account keyed by a UUID. `PointsAccount::owner_id` is the key as text,
+  and `account.owner::<M>()` finds a UUID owner, and one that's a scoped model, too. `OwnerKey`
+  is gone.
+- The `organization` feature is for `laravel-organization` 0.4. `PointsAccount`, `LedgerEntry`,
+  `Reward` and `Redemption` are its scoped models: `Redemption::scoped()` is the current
+  organization's redemptions and `Scoped<Redemption>` binds a route's, its guard refuses a query
+  of their tables without `organization_id`, its export has their rows and its purge deletes them,
+  where a purge was stopped by the entries' foreign key, and `rls::enable(tx, "rewards_entries")`
+  protects a table where it refused, as no scoped model had one.
+- `LedgerEntry::organization_id` and `Redemption::organization_id`, their account's.
+- With row-level security, the package works as a role that's neither a superuser nor
+  `BYPASSRLS`, one organization's rows out of another's reach in the database too:
+  `rewards:expire` and `rewards:tiers` read every organization's accounts inside `rls::bypass` and
+  change each one inside its organization, where they failed with "No organization is set", and
+  the integrations earn and take back inside `rls::bypass`, in the organization the order or
+  invoice names.
+
+### Upgrading
+
+- `cargo run -- migrate`: `0001_01_04_000002_key_and_scope_rewards_tables` turns `owner_id` into
+  text, `42` as it was, and adds `organization_id` to `rewards_entries` and
+  `rewards_redemptions`, each row's its account's. It runs as the database's owner, as migrations
+  do with row-level security.
+- Code that compared `account.owner_id` with an integer compares it with the key's text:
+  `PointsAccount::owner_id.eq(user.id.to_string())`. A bound on `OwnerKey` becomes `HasPoints`'
+  own `Model`.
+- With `organization`: a query of the rewards' tables of your own names `organization_id`, as
+  `Redemption::scoped()` does, or runs inside `without_organization_scope`, or the guard refuses
+  it. A `LedgerEntry::create()` or `Redemption::create()` of your own sets `organization_id`
+  outside an organization. With row-level security, run `rls::enable` for the four tables in a
+  migration of yours after the package's: with `require_row_level_security()` the server doesn't
+  start until they're protected. A call outside any organization is then refused, as for every
+  protected table, so run it inside `organization.execute(..)`, or `rls::bypass` for
+  organization 0.
+
 ## 0.2.0
 
 Laravel Rust 0.4.0 support. 0.1 is for laravel-rust 0.3.

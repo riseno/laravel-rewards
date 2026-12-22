@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use common::{Cluster, User, cluster, error, user};
 use laravel::db;
 use laravel::event;
+use laravel::testing::prelude::*;
 use laravel_rewards::prelude::*;
 use laravel_rewards::{PointsEarned, PointsSpent};
 
@@ -243,7 +244,7 @@ async fn ten_servers_at_once_lose_no_point_spend_none_twice_and_never_go_below_z
     cluster
         .on(3, async || {
             let accounts = PointsAccount::query()
-                .filter(PointsAccount::owner_id.eq(i64::try_from(taylor.id).unwrap()))
+                .filter(PointsAccount::owner_id.eq(taylor.id.to_string()))
                 .get()
                 .await
                 .unwrap();
@@ -273,6 +274,84 @@ async fn ten_servers_at_once_lose_no_point_spend_none_twice_and_never_go_below_z
             );
             assert_eq!(accounts[0].balance, balance);
             assert_eq!(taylor.points().await.unwrap(), balance);
+        })
+        .await;
+}
+
+/// A database from 0.2, with an integer owner and an entry and a redemption without an
+/// organization, migrates to text owners and each row in its account's organization.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_database_from_0_2_keeps_its_owners_and_gives_each_row_its_accounts_organization() {
+    let cluster = one().await;
+    cluster
+        .on(0, async || {
+            let connection = db::default_connection().unwrap();
+            connection
+                .schema()
+                .alter("rewards_accounts", |table| {
+                    table
+                        .big_integer("owner_id")
+                        .change()
+                        .using(db::raw!("owner_id::bigint"));
+                })
+                .await
+                .unwrap();
+            for name in ["rewards_entries", "rewards_redemptions"] {
+                connection
+                    .schema()
+                    .alter(name, |table| {
+                        table.drop_column("organization_id");
+                    })
+                    .await
+                    .unwrap();
+            }
+            db::table("migrations")
+                .filter(db::col("migration").eq("0001_01_04_000002_key_and_scope_rewards_tables"))
+                .delete()
+                .await
+                .unwrap();
+            let now = laravel::now().timestamp();
+            let account = db::table("rewards_accounts")
+                .insert_get_id(
+                    db::values! { owner_type: "users", owner_id: 42_i64, organization_id: 7_i64, balance: 30_i64, created_at: now, updated_at: now },
+                    "id",
+                )
+                .await
+                .unwrap();
+            db::table("rewards_entries")
+                .insert(db::values! { account_id: account, kind: "earned", points: 30_i64, balance: 30_i64, metadata: serde_json::json!({}), created_at: now })
+                .await
+                .unwrap();
+            let reward = db::table("rewards_rewards")
+                .insert_get_id(
+                    db::values! { organization_id: 7_i64, name: "Mug", cost: 20_i64, fulfilment: "coupon", active: true, created_at: now, updated_at: now },
+                    "id",
+                )
+                .await
+                .unwrap();
+            db::table("rewards_redemptions")
+                .insert(db::values! { account_id: account, reward_id: reward, points: 20_i64, status: "held", created_at: now, updated_at: now })
+                .await
+                .unwrap();
+        })
+        .await;
+
+    cluster
+        .app()
+        .command("migrate --force")
+        .await
+        .assert_successful();
+
+    cluster
+        .on(0, async || {
+            let account = PointsAccount::query().first().await.unwrap().unwrap();
+            assert_eq!(
+                (account.owner_id.as_str(), account.organization_id),
+                ("42", 7)
+            );
+            let entry = LedgerEntry::query().first().await.unwrap().unwrap();
+            let redemption = Redemption::query().first().await.unwrap().unwrap();
+            assert_eq!((entry.organization_id, redemption.organization_id), (7, 7));
         })
         .await;
 }

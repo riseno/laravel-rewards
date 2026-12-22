@@ -123,10 +123,10 @@ impl PendingReversal {
             return Err(Error::NotEarned { key: self.earned }.into());
         }
         locked(&self.owner, async |account| {
-            let earned = LedgerEntry::query()
+            let earned = account
+                .entries()
                 .filter(
-                    LedgerEntry::account_id.eq(account.id)
-                        & LedgerEntry::kind.eq(EntryKind::Earned)
+                    LedgerEntry::kind.eq(EntryKind::Earned)
                         & LedgerEntry::idempotency_key.eq(self.earned.as_str()),
                 )
                 .first()
@@ -151,10 +151,10 @@ impl PendingReversal {
             {
                 return Ok(None);
             }
-            let before = LedgerEntry::query()
+            let before = account
+                .entries()
                 .filter(
-                    LedgerEntry::account_id.eq(account.id)
-                        & LedgerEntry::kind.eq(EntryKind::Reversed)
+                    LedgerEntry::kind.eq(EntryKind::Reversed)
                         & LedgerEntry::reverses.eq(earned.id),
                 )
                 .get()

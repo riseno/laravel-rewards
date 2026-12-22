@@ -18,8 +18,8 @@ pub use events::{
     TierChanged,
 };
 pub use models::{
-    EntryKind, HasPoints, LedgerEntry, OwnerKey, PendingPoints, PointsAccount, Redemption,
-    RedemptionStatus, Reward, Rewards,
+    EntryKind, HasPoints, LedgerEntry, PendingPoints, PointsAccount, Redemption, RedemptionStatus,
+    Reward, Rewards,
 };
 pub use notifications::*;
 pub use redemption::*;

@@ -8,6 +8,7 @@ use laravel_invoices::{Invoice, InvoiceCredited, InvoiceKind, InvoicePaid};
 use serde_json::json;
 
 use super::{owner, settle};
+use crate::models::owner::across;
 use crate::{Error, HasPoints, Rewards, RewardsServiceProvider};
 
 impl RewardsServiceProvider {
@@ -38,7 +39,8 @@ impl RewardsServiceProvider {
             app.events()
                 .listen(move |paid: Event<InvoicePaid>| {
                     let rule = rule.clone();
-                    async move {
+                    // In the invoice's organization, whichever is current...
+                    across(move || async move {
                         let invoice = &paid.invoice;
                         // A credit note is marked paid once its money has gone back, which earns
                         // nothing...
@@ -59,21 +61,23 @@ impl RewardsServiceProvider {
                             .key(key(invoice))
                             .await;
                         settle("InvoicePaid", earned)
-                    }
+                    })
                 })
-                .listen(async |credited: Event<InvoiceCredited>| {
-                    if ticketing(&credited.invoice) {
-                        return Ok(());
-                    }
-                    let Some(buyer) = buyer::<M>(&credited.invoice).await? else {
-                        return Ok(());
-                    };
-                    let reversed = Rewards::reverse(&buyer, key(&credited.invoice))
-                        .organization(organization(&credited.invoice))
-                        .refund(credited.credit_note.total)
-                        .key(key(&credited.credit_note))
-                        .await;
-                    settle("InvoiceCredited", reversed)
+                .listen(|credited: Event<InvoiceCredited>| {
+                    across(move || async move {
+                        if ticketing(&credited.invoice) {
+                            return Ok(());
+                        }
+                        let Some(buyer) = buyer::<M>(&credited.invoice).await? else {
+                            return Ok(());
+                        };
+                        let reversed = Rewards::reverse(&buyer, key(&credited.invoice))
+                            .organization(organization(&credited.invoice))
+                            .refund(credited.credit_note.total)
+                            .key(key(&credited.credit_note))
+                            .await;
+                        settle("InvoiceCredited", reversed)
+                    })
                 });
         }));
         self

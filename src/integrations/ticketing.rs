@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::{owner, settle};
 use crate::models::ledger::{keyed, locked};
-use crate::models::owner::Owner;
+use crate::models::owner::{Owner, across};
 use crate::{EntryKind, Error, HasPoints, Rewards, RewardsServiceProvider};
 
 impl RewardsServiceProvider {
@@ -42,7 +42,8 @@ impl RewardsServiceProvider {
             app.events()
                 .listen(move |paid: Event<OrderPaid>| {
                     let rule = rule.clone();
-                    async move {
+                    // Outside any organization, whichever is current...
+                    across(move || async move {
                         let Some(user) = owner::<M>(paid.user_id).await? else {
                             return Ok(());
                         };
@@ -74,43 +75,47 @@ impl RewardsServiceProvider {
                         })
                         .await;
                         settle("OrderPaid", earned)
-                    }
-                })
-                .listen(async |refund: Event<RefundIssued>| {
-                    let Some(user) = owner::<M>(refund.user_id).await? else {
-                        return Ok(());
-                    };
-                    let order = format!("ticketing_order:{}", refund.order_id);
-                    let reverse = Rewards::reverse(&user, order.as_str())
-                        .organization(0)
-                        .refund(refund.amount)
-                        .key(format!("ticketing_refund:{}", refund.refund_id));
-                    // An owner without an account earned nothing, and the reversal says so
-                    // without making one...
-                    let owner = outside(&user);
-                    if !owner.account().exists().await? {
-                        return settle("RefundIssued", reverse.await);
-                    }
-                    let reversed = locked(&owner, async |account| {
-                        let left_out = keyed(account, Some(&order), EntryKind::Earned)
-                            .await?
-                            .is_some_and(|earned| {
-                                let ids = earned.metadata["refunds"].as_array();
-                                ids.into_iter()
-                                    .flatten()
-                                    .any(|id| id.as_i64() == Some(refund.refund_id))
-                            });
-                        if left_out {
-                            return Ok(None);
-                        }
-                        reverse.await
                     })
-                    .await;
-                    settle("RefundIssued", reversed)
+                })
+                .listen(|refund: Event<RefundIssued>| {
+                    across(move || async move { refunded::<M>(&refund).await })
                 });
         }));
         self
     }
+}
+
+/// Take back `refund`'s share of its order's points, unless the order left it out.
+async fn refunded<M: HasPoints>(refund: &RefundIssued) -> laravel::Result<()> {
+    let Some(user) = owner::<M>(refund.user_id).await? else {
+        return Ok(());
+    };
+    let order = format!("ticketing_order:{}", refund.order_id);
+    let reverse = Rewards::reverse(&user, order.as_str())
+        .organization(0)
+        .refund(refund.amount)
+        .key(format!("ticketing_refund:{}", refund.refund_id));
+    // An owner without an account earned nothing, and the reversal says so without making one...
+    let owner = outside(&user);
+    if !owner.account().exists().await? {
+        return settle("RefundIssued", reverse.await);
+    }
+    let reversed = locked(&owner, async |account| {
+        let left_out = keyed(account, Some(&order), EntryKind::Earned)
+            .await?
+            .is_some_and(|earned| {
+                let ids = earned.metadata["refunds"].as_array();
+                ids.into_iter()
+                    .flatten()
+                    .any(|id| id.as_i64() == Some(refund.refund_id))
+            });
+        if left_out {
+            return Ok(None);
+        }
+        reverse.await
+    })
+    .await;
+    settle("RefundIssued", reversed)
 }
 
 /// `user`'s points outside any organization, where orders earn.

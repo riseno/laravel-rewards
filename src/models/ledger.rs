@@ -232,8 +232,9 @@ pub(crate) async fn keyed(
     let Some(key) = key else {
         return Ok(None);
     };
-    let entry = LedgerEntry::query()
-        .filter(LedgerEntry::account_id.eq(account.id) & LedgerEntry::idempotency_key.eq(key))
+    let entry = account
+        .entries()
+        .filter(LedgerEntry::idempotency_key.eq(key))
         .first()
         .await?;
     if let Some(entry) = &entry
@@ -262,6 +263,7 @@ pub(crate) async fn post(
     })?;
     let entry = LedgerEntry::create()
         .account_id(account.id)
+        .organization_id(account.organization_id)
         .kind(posting.kind)
         .points(posting.points)
         .balance(balance)
@@ -273,11 +275,7 @@ pub(crate) async fn post(
         .spend_amount(posting.spend.map(|spend| spend.amount))
         .spend_currency(posting.spend.map(|spend| spend.currency.code().to_owned()))
         .await?;
-    PointsAccount::query()
-        .filter(PointsAccount::id.eq(account.id))
-        .update()
-        .balance(balance)
-        .await?;
+    account.row().update().balance(balance).await?;
     account.balance = balance;
     Ok(entry)
 }

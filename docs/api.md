@@ -41,7 +41,7 @@ provider, with laravel-currency's `Money`, `Currency` and `Rounding`.
 | `Tier::new(name, points)` | Reached by earning `points` over the tier period; `name`, `points`, `perks` are public |
 | `.multiplier(f64)` | Multiplies what rules give, to a thousandth |
 | `.perk(name)` | A perk, which `has_perk(name)` checks; a tier has only its own, not those below it |
-| `trait HasPoints: Model` | `impl HasPoints for User {}` on a model whose key is a `u64` or `i64` (`OwnerKey`, sealed) |
+| `trait HasPoints: Model` | `impl HasPoints for User {}` on any model, whatever its key: a `u64`, an `i64`, a `Uuid`, a `Ulid` or a `String` |
 
 Boot fails with an `Error::Config` naming the `Rule::new(..)` or `Tier::new(..)` to fix: a rule
 that gives 0 points or fewer, per an amount of 0 or less, with a cap of 0 or less, or in a time
@@ -106,10 +106,10 @@ Laravel Rust models, each `#[non_exhaustive]`: read them with `query()` and thei
 
 | Model | Fields |
 | --- | --- |
-| `PointsAccount` | `id`, `owner_type` (the owner's table), `owner_id`, `organization_id`, `balance` (the cached sum of the entries), `tier`, `tier_since`, `tier_grace_until`, `warned_until`, `created_at`, `updated_at` |
-| `LedgerEntry` | `id`, `account_id`, `kind`, `points` (signed), `balance` (after it), `reason`, `metadata` (a JSON object), `idempotency_key`, `expires_at`, `reverses` (the entry it takes back), `spend_amount` (minor units), `spend_currency`, `created_at`. Updating or deleting one is an error |
+| `PointsAccount` | `id`, `owner_type` (the owner's table), `owner_id` (its key as text), `organization_id`, `balance` (the cached sum of the entries), `tier`, `tier_since`, `tier_grace_until`, `warned_until`, `created_at`, `updated_at` |
+| `LedgerEntry` | `id`, `account_id`, `organization_id` (its account's), `kind`, `points` (signed), `balance` (after it), `reason`, `metadata` (a JSON object), `idempotency_key`, `expires_at`, `reverses` (the entry it takes back), `spend_amount` (minor units), `spend_currency`, `created_at`. Updating or deleting one is an error |
 | `Reward` | `id`, `organization_id`, `name`, `cost`, `stock` (`None`: unlimited), `fulfilment` (`coupon`, `credit` or a name of yours), `value_amount`, `value_currency`, `active`, `created_at`, `updated_at` |
-| `Redemption` | `id`, `account_id`, `reward_id`, `points`, `status`, `code`, `fulfilled_at`, `released_at`, `used_at`, `created_at`, `updated_at` |
+| `Redemption` | `id`, `account_id`, `organization_id` (its account's), `reward_id`, `points`, `status`, `code`, `fulfilled_at`, `released_at`, `used_at`, `created_at`, `updated_at` |
 
 | Enum | Values, as `laravel::Enum` columns and JSON hold them |
 | --- | --- |
@@ -174,14 +174,23 @@ delivers the event again.
 ## Organizations
 
 With the `organization` feature, every call reads `laravel_organization::Organization::current()`:
-accounts and the catalog are per organization (`organization_id`), and `redeem`, `use_coupon`,
-`fulfil` and `release` find only the current organization's rewards, coupons and redemptions
-(`ModelNotFound` naming the `Reward` or `Redemption`, or `UnknownCoupon`, for another's). A
-`Redemption` has no `organization_id`: filter by `Redemption::account_id` with the owner's
-account. Outside one it's `0`, as without the feature. `organization.execute(|| ..)` runs a call
-in another. A queued job runs in one only with laravel-organization's `InOrganization`
+accounts, entries, the catalog and redemptions are per organization (`organization_id`), and
+`redeem`, `use_coupon`, `fulfil` and `release` find only the current organization's rewards,
+coupons and redemptions (`ModelNotFound` naming the `Reward` or `Redemption`, or `UnknownCoupon`,
+for another's). Outside one it's `0`, as without the feature. `organization.execute(|| ..)` runs a
+call in another. A queued job runs in one only with laravel-organization's `InOrganization`
 middleware; `app.job(..)` runs it in none, and on the sync queue
 `organization.execute(|| job.dispatch())` runs it in that one.
+
+The four models are `#[belongs_to_organization]`: `PointsAccount::scoped()`,
+`LedgerEntry::scoped()`, `Reward::scoped()` and `Redemption::scoped()` are the current
+organization's, `Scoped<Redemption>` binds a route's, laravel-organization's guard refuses a query
+of their tables without `organization_id`, its export and purge take their rows, and
+`rls::enable` protects their tables. With row-level security, a call outside any organization is
+refused, as for every protected table; `rewards:expire` and `rewards:tiers` read every
+organization's accounts inside `rls::bypass` and write each one inside its organization, and the
+integrations earn and take back inside `rls::bypass`, in the organization the order or invoice
+names.
 
 ## Testing your app
 
@@ -236,10 +245,10 @@ the plain message, the code, and the variant's fields. The developer's message i
 
 | Table | Columns |
 | --- | --- |
-| `rewards_accounts` | `id`, `owner_type`, `owner_id`, `organization_id` (default 0), `balance`, `tier`, `tier_since`, `tier_grace_until`, `warned_until`, timestamps; unique (`owner_type`, `owner_id`, `organization_id`) |
-| `rewards_entries` | `id`, `account_id` (foreign key), `kind`, `points`, `balance`, `reason`, `metadata` (JSON), `idempotency_key`, `expires_at` (indexed), `reverses`, `spend_amount`, `spend_currency`, `created_at`; unique (`account_id`, `idempotency_key`); index (`account_id`, `kind`) |
+| `rewards_accounts` | `id`, `owner_type`, `owner_id` (text), `organization_id` (default 0), `balance`, `tier`, `tier_since`, `tier_grace_until`, `warned_until`, timestamps; unique (`owner_type`, `owner_id`, `organization_id`) |
+| `rewards_entries` | `id`, `account_id` (foreign key), `organization_id` (default 0), `kind`, `points`, `balance`, `reason`, `metadata` (JSON), `idempotency_key`, `expires_at` (indexed), `reverses`, `spend_amount`, `spend_currency`, `created_at`; unique (`account_id`, `idempotency_key`); index (`account_id`, `kind`) |
 | `rewards_rewards` | `id`, `organization_id`, `name`, `cost`, `stock`, `fulfilment` (default `coupon`), `value_amount`, `value_currency`, `active` (default true), timestamps |
-| `rewards_redemptions` | `id`, `account_id`, `reward_id`, `points`, `status`, `code` (unique), `fulfilled_at`, `released_at`, `used_at`, timestamps |
+| `rewards_redemptions` | `id`, `account_id`, `organization_id` (default 0), `reward_id`, `points`, `status`, `code` (unique), `fulfilled_at`, `released_at`, `used_at`, timestamps |
 
 | Setting | Default | Does |
 | --- | --- | --- |

@@ -166,6 +166,7 @@ async fn with_no_grace_reversed_points_drop_a_tier_at_once() {
             let account = taylor.points_account().await.unwrap().unwrap();
             LedgerEntry::create()
                 .account_id(account.id)
+                .organization_id(account.organization_id)
                 .kind(EntryKind::Reversed)
                 .points(-300)
                 .balance(900)

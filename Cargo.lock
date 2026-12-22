@@ -36,6 +36,7 @@ dependencies = [
  "cipher",
  "cpubits",
  "cpufeatures",
+ "zeroize",
 ]
 
 [[package]]
@@ -50,6 +51,7 @@ dependencies = [
  "ctr",
  "ctutils",
  "ghash",
+ "zeroize",
 ]
 
 [[package]]
@@ -980,6 +982,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2eecf2d5dc9b66b732b97707a0210906b1d30523eb773193ab777c0c84b3e8d5"
 dependencies = [
  "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -1799,15 +1802,18 @@ dependencies = [
 
 [[package]]
 name = "laravel-organization"
-version = "0.3.0"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3229435718bd3630b59a198a955893ecf896a9190a403fd1dc42e176e72bb89"
+checksum = "6494264af6f9a8ccbc6fa1f9ad683fdfcdf78325b71ca1441df2fe7c65baa2ce"
 dependencies = [
+ "aes-gcm",
  "async-trait",
  "deunicode",
  "futures-util",
+ "getrandom 0.4.4",
  "hex",
  "hickory-resolver",
+ "hmac",
  "inventory",
  "laravel-organization-macros",
  "laravel-rust",
@@ -1821,13 +1827,14 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+ "zeroize",
 ]
 
 [[package]]
 name = "laravel-organization-macros"
-version = "0.3.0"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "276370293f855353eaf2c260528876871959208f33a49d44d6b2c7528a224115"
+checksum = "7cd61ce65b6dd8ecf10b034732d3e86e0ba7936464431aa42af16c1618abe33d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2815,6 +2822,7 @@ dependencies = [
  "cpubits",
  "cpufeatures",
  "universal-hash",
+ "zeroize",
 ]
 
 [[package]]
