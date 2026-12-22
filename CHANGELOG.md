@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Released on 2026-12-22.
 
 Points for any model, whatever its key, and the rewards' tables under laravel-organization 0.4's
 row-level security. Breaking: read Upgrading, below. One migration.

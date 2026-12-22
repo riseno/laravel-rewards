@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rewards"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Loyalty points for Laravel Rust: an append-only ledger that stays exact across servers, earning rules, FIFO expiry, refunds that take points back, tiers with perks, and a rewards catalog that never oversells."
