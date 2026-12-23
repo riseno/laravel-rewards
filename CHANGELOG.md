@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0
+
+Released on 2026-12-23, for Laravel Rust 0.5. For Laravel Rust 0.4, stay on 0.3. No public API of
+this crate changed, and there is no migration.
+
+- **Laravel Rust 0.5.0**: `laravel-rust` is `=0.5.0`, laravel-currency is 0.3, and the
+  `organization`, `ticketing` and `invoices` features need laravel-organization 0.5,
+  laravel-ticketing 0.4 and laravel-invoices 0.3 (they were 0.4, 0.3 and 0.2).
+- **Writes outside a transaction**: Laravel 0.5 runs a write again after a dropped connection, so
+  one the database already committed can apply twice. Every ledger and balance write runs in the
+  account's locked transaction, keyed by the entry's idempotency key. Three calls write outside
+  one, and a repeat of each is harmless or reported: marking a redemption fulfilled or released
+  and spending a coupon are conditional updates, so a repeat finds the change made and returns
+  `AlreadyFulfilled`, `AlreadyReleased` or `CouponUsed` for a call that did succeed; the
+  redemption is in the state asked for. `Reward::make(..).save()` inserts a catalog row with no
+  unique index on its name, so a repeat adds a second reward of the same name, which an admin
+  deletes or deactivates (adding the index would be a migration, left for a later minor).
+
 ## 0.3.0
 
 Released on 2026-12-22.
