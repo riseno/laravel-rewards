@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+Released on 2026-12-28, for Laravel Rust 0.7. For Laravel Rust 0.5, stay on 0.4. No public API of
+this crate changed, and there is no migration.
+
+- **Laravel Rust 0.7.0**: `laravel-rust` is `=0.7.0`, laravel-currency is 0.4, and the
+  `organization`, `ticketing` and `invoices` features need laravel-organization 0.6,
+  laravel-ticketing 0.5 and laravel-invoices 0.4 (they were 0.5, 0.4 and 0.3). Laravel Rust 0.6
+  and 0.7 have changes of their own for an app: see its upgrade guide.
+
 ## 0.4.0
 
 Released on 2026-12-23, for Laravel Rust 0.5. For Laravel Rust 0.4, stay on 0.3. No public API of
